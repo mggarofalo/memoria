@@ -1,8 +1,9 @@
-# Memoria.Api and the memoria-qmd sidecar on one Linux host, with model work on workers
-# reached over WireGuard. The sidecar publishes no port: only the API can reach it, on one
+# Memoria.Api and the memoria-qmd sidecar on one host, with model work on workers reached
+# over plain http on a link nobody else can read. The sidecar publishes no port: only the API can reach it, on one
 # bridge network, with nothing between them. See docs/deployment.md.
 #
-# Put the values in deploy/.env, mode 600, then:
+# Put the values in deploy/.env, and the worker tokens in deploy/.env.workers, both mode 600,
+# then:
 #
 #   docker compose -f deploy/compose.yaml up -d
 #
@@ -20,7 +21,7 @@ services:
     restart: unless-stopped
     environment:
       # Plain http, which is why this has to be said. Within this bridge only the API can
-      # reach it, and traffic to workers stays inside the tunnel.
+      # reach it, and the link to the workers must be one nobody else can read.
       MEMORIA_QMD_ALLOW_HTTP_ON_PRIVATE_NETWORK: "1"
       MEMORIA_QMD_ALLOWED_HOSTS: memoria-qmd
       MEMORIA_QMD_SECRET: ${MEMORIA_SIDECAR_SECRET:?set MEMORIA_SIDECAR_SECRET to 16 or more random characters}
@@ -36,9 +37,11 @@ services:
       QMD_EMBED_MODEL: hf:Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf
       QMD_RERANK_MODEL: hf:giladgd/Qwen3-Reranker-4B-GGUF/Qwen3-Reranker-4B.Q8_0.gguf
       MEMORIA_QMD_EMBED_DIMENSIONS: "1024"
-      # The names MEMORIA_QMD_WORKERS gives as tokenEnv.
-      MEMORIA_WORKER_TOKEN_GPU: ${MEMORIA_WORKER_TOKEN_GPU:-}
-      MEMORIA_WORKER_TOKEN_LAPTOP: ${MEMORIA_WORKER_TOKEN_LAPTOP:-}
+    # The worker tokens, one line per name MEMORIA_QMD_WORKERS gives as tokenEnv, such as
+    # MEMORIA_WORKER_TOKEN_MAC=... Kept apart from deploy/.env so the sidecar sees no other secret.
+    env_file:
+      - path: ${MEMORIA_WORKER_TOKENS_ENV_FILE:-.env.workers}
+        required: false
     volumes:
       # Rebuildable from the corpus, at the cost of re-embedding on the workers.
       - memoria-qmd-index:/index

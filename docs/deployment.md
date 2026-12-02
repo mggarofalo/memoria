@@ -177,7 +177,7 @@ docker build -t memoria-qmd:local sidecar
 
 ## Compose on the API host
 
-[`deploy/compose.yaml`](../deploy/compose.yaml) is the production shape. Put the values below in `deploy/.env`, mode 600, beside it.
+[`deploy/compose.yaml`](../deploy/compose.yaml) is the production shape. Put the values below in `deploy/.env`, mode 600, beside it, and the worker tokens in `deploy/.env.workers` as [the workers](#the-workers) shows.
 
 ### First run
 
@@ -206,8 +206,7 @@ These two collections are the ones the compose file opens to ingest. Each opens 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MEMORIA_WORKER_TOKEN_GPU` | empty | The token of the worker whose `tokenEnv` names it. |
-| `MEMORIA_WORKER_TOKEN_LAPTOP` | empty | The same, for a second worker. |
+| `MEMORIA_WORKER_TOKENS_ENV_FILE` | `.env.workers` | The file holding the worker tokens, relative to `deploy/`. See [the workers](#the-workers). |
 | `MEMORIA_CORPUS` | the `memoria-corpus` volume | A host directory for the collection roots instead, owned by uid 1000. |
 | `MEMORIA_BIND_ADDRESS` | `127.0.0.1` | Where the API's port is published. The host's LAN address lets LAN clients connect directly. `ufw` does not filter a published port: see [published ports and the host firewall](#published-ports-and-the-host-firewall). |
 | `MEMORIA_PROXY_NETWORK` | `memoria-proxy` | The name of the network the reverse proxy reaches the API on. Change the proxy's external network name with it. See [the proxy's network](#the-proxys-network). |
@@ -380,6 +379,15 @@ The sidecar sends embedding, reranking and query expansion to workers on other m
   { "name": "laptop", "url": "http://10.0.0.4:8383", "tokenEnv": "MEMORIA_WORKER_TOKEN_LAPTOP", "priority": 2, "capabilities": ["rerank", "generate"] }
 ]
 ```
+
+Put each token in `deploy/.env.workers`, mode 600, one line for each name the list gives as `tokenEnv`:
+
+```sh
+MEMORIA_WORKER_TOKEN_GPU=...
+MEMORIA_WORKER_TOKEN_LAPTOP=...
+```
+
+The names are yours to choose. Compose hands every line of that file to the sidecar and to nothing else, so the sidecar never sees the API's secrets and the API never sees a worker's token. Without the file the sidecar gets no token, and stops at startup naming the one it is missing.
 
 [workers.md](workers.md) covers the rest of the list's fields, including each worker's `availability` thresholds, issuing and rotating worker tokens, and setting up a worker. The compose file takes the list from `MEMORIA_QMD_WORKERS`, so a compose install sets the pool there rather than in `MEMORIA_QMD_CONFIG_FILE`. To take a worker out for maintenance without editing the list, drain it with `memoria workers drain <name>` ([cli.md](cli.md#operating-the-backend)).
 

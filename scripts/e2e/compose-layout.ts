@@ -118,6 +118,7 @@ export class ComposeHarness extends Harness {
   /** The shipped file's own inputs, and the test-only override. Rewritten once the API's port is known. */
   #writeCompose(): void {
     const workers = [{ name: "nowhere", url: "http://127.0.0.1:9", tokenEnv: "MEMORIA_WORKER_TOKEN_GPU", priority: 1 }];
+    writeFileSync(path.join(this.dir, "worker-tokens.env"), `MEMORIA_WORKER_TOKEN_GPU=${this.workerToken}\n`, { mode: 0o600 });
     writeFileSync(path.join(this.dir, "compose.env"), [
       `MEMORIA_VERSION=${VERSION}`,
       `MEMORIA_SIDECAR_SECRET=${this.sidecarSecret}`,
@@ -125,7 +126,7 @@ export class ComposeHarness extends Harness {
       `MEMORIA_PROXY_NETWORK=${PROJECT}-proxy`,
       `MEMORIA_INGEST_DIGEST_KEY=${this.digestKey}`,
       `MEMORIA_QMD_WORKERS=${JSON.stringify(workers)}`,
-      `MEMORIA_WORKER_TOKEN_GPU=${this.workerToken}`,
+      `MEMORIA_WORKER_TOKENS_ENV_FILE=${path.join(this.dir, "worker-tokens.env")}`,
       `MEMORIA_CORPUS=${path.join(this.dir, "corpus")}`,
       "",
     ].join("\n"));
