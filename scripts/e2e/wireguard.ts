@@ -154,7 +154,7 @@ function prepare(): void {
   // The worker's machine: empty model files, which the fake llama-server never reads, and llama-server itself.
   const models = path.join(dir, "models");
   mkdirSync(models);
-  for (const file of ["Qwen3-Embedding-0.6B-Q8_0.gguf", "Qwen3-Reranker-4B.Q8_0.gguf", "qmd-query-expansion-1.7B-q4_k_m.gguf"]) writeFileSync(path.join(models, file), "");
+  for (const file of ["Qwen3-Embedding-0.6B-Q8_0.gguf", "Qwen3-Reranker-0.6B.Q8_0.gguf", "qmd-query-expansion-1.7B-q4_k_m.gguf"]) writeFileSync(path.join(models, file), "");
   writeFileSync(path.join(dir, "llama-server"), "#!/bin/sh\nexec node /worker/test/fixtures/fake-llama-server.ts \"$@\"\n");
   chmodSync(path.join(dir, "llama-server"), 0o755);
   chmodSync(dir, 0o755);

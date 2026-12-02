@@ -116,7 +116,7 @@ volumes:
 `);
   writeFileSync(path.join(dir, "worker-host.mjs"), `import { createServer, connect } from "node:net";
 import { MockWorker } from "/mock/mock-worker.ts";
-const worker = await new MockWorker(1024, "Qwen3-Embedding-0.6B-Q8_0.gguf", "Qwen3-Reranker-4B.Q8_0.gguf").start();
+const worker = await new MockWorker(1024, "Qwen3-Embedding-0.6B-Q8_0.gguf", "Qwen3-Reranker-0.6B.Q8_0.gguf").start();
 // It refuses one document's text, so the sidecar sets that document aside, a record the backup has to keep.
 const healthy = worker.handlers.get("POST /v1/embed");
 worker.on("POST /v1/embed", (b, req) => (b.texts.some((t) => t.includes("${POISON}")) ? { status: 400, body: {} } : healthy(b, req)));
