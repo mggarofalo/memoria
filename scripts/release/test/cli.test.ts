@@ -337,12 +337,14 @@ test("read-checks proves a token can read without judging what it finds", (t) =>
 
 const VERIFY_KEY = `mem_${"a".repeat(16)}_${"b".repeat(64)}`;
 
-function fakeDocker(calls: string[][], manifests: Record<string, string> = {}, bootstrapped = `${VERIFY_KEY}\n`): Tools["docker"] {
+/** `manifests` maps a tag to the digest it resolves to, or to the whole index it resolves to. */
+function fakeDocker(calls: string[][], manifests: Record<string, string | object> = {}, bootstrapped = `${VERIFY_KEY}\n`): Tools["docker"] {
   return (args) => {
     calls.push(args);
     if (args[0] === "exec") return bootstrapped;
-    const tag = args[3] as string;
-    return args[2] === "inspect" ? JSON.stringify({ digest: manifests[tag] }) : "";
+    const manifest = manifests[args[3] as string];
+    if (args[2] !== "inspect") return "";
+    return JSON.stringify(typeof manifest === "object" ? manifest : { digest: manifest });
   };
 }
 
@@ -473,10 +475,43 @@ test("tag-image refuses a tag that resolves elsewhere, or arguments without a di
   assert.equal(run(["tag-image", "r:no-digest", "r:1.2.3"], fakeTools(repo).tools, (e) => errors.push(e)), 1);
   assert.equal(run(["tag-image", "r@sha256:abc"], fakeTools(repo).tools, (e) => errors.push(e)), 1);
   assert.equal(run(["tag-image"], fakeTools(repo).tools, (e) => errors.push(e)), 1);
+  assert.equal(run(["tag-image", "r@sha256:abc", "r:1.2.3", "r@sha256:def"], fakeTools(repo).tools, (e) => errors.push(e)), 1);
+  assert.equal(run(["tag-image", "r@", "r:1.2.3"], fakeTools(repo).tools, (e) => errors.push(e)), 1);
 
   assert.match(errors[0] as string, /resolves to sha256:other, not the verified sha256:abc/);
   assert.match(errors[1] as string, /resolves to nothing/);
-  assert.ok(errors.slice(2).every((e) => /needs an image@digest/.test(e)));
+  assert.ok(errors.slice(2).every((e) => /needs one or more image@digest/.test(e)));
+});
+
+test("tag-image joins one digest per platform into an index and confirms every tag resolves to that index", (t) => {
+  const repo = tempRepo(t);
+  repo.commit("feat: a");
+  const calls: string[][] = [];
+  const index = { digest: "sha256:idx", manifests: [{ digest: "sha256:arm" }, { digest: "sha256:amd" }] };
+  const { tools, lines } = fakeTools(repo, undefined, undefined, { docker: fakeDocker(calls, { "r:1.2.3": index, "r:latest": index }) });
+
+  assert.equal(run(["tag-image", "r@sha256:amd", "r@sha256:arm", "r:1.2.3", "r:latest"], tools, assert.fail), 0);
+
+  assert.deepEqual(calls[0], ["buildx", "imagetools", "create", "--prefer-index=false", "-t", "r:1.2.3", "-t", "r:latest", "r@sha256:amd", "r@sha256:arm"]);
+  assert.deepEqual(lines, ["r:1.2.3 -> sha256:idx", "r:latest -> sha256:idx"]);
+});
+
+test("tag-image refuses an index that lists other digests, or tags that resolve to different indexes", (t) => {
+  const repo = tempRepo(t);
+  repo.commit("feat: a");
+  const errors: string[] = [];
+  const sources = ["r@sha256:amd", "r@sha256:arm"];
+  const extra = { "r:1": { digest: "sha256:idx", manifests: [{ digest: "sha256:amd" }, { digest: "sha256:arm" }, { digest: "sha256:att" }] } };
+  const both = [{ digest: "sha256:amd" }, { digest: "sha256:arm" }];
+  const split = { "r:1": { digest: "sha256:idx", manifests: both }, "r:2": { digest: "sha256:old", manifests: both } };
+
+  assert.equal(run(["tag-image", ...sources, "r:1"], fakeTools(repo, undefined, undefined, { docker: fakeDocker([], extra) }).tools, (e) => errors.push(e)), 1);
+  assert.equal(run(["tag-image", ...sources, "r:1", "r:2"], fakeTools(repo, undefined, undefined, { docker: fakeDocker([], split) }).tools, (e) => errors.push(e)), 1);
+  assert.equal(run(["tag-image", ...sources, "r:gone"], fakeTools(repo, undefined, undefined, { docker: fakeDocker([]) }).tools, (e) => errors.push(e)), 1);
+
+  assert.match(errors[0] as string, /r:1 lists sha256:amd, sha256:arm, sha256:att, not the verified sha256:amd, sha256:arm/);
+  assert.match(errors[1] as string, /r:2 resolves to sha256:old, not the verified sha256:idx/);
+  assert.match(errors[2] as string, /r:gone lists nothing/);
 });
 
 test("build needs a version", (t) => {

@@ -141,7 +141,7 @@ The sidecar's container runs as a user, not root, which limits the damage. `side
 
 ## The images
 
-`.github/workflows/docker.yml` publishes both. Every pull request builds them and publishes nothing. Each reports the version it was stamped with on `/health`, the API only to a caller with a key; see [releasing.md](releasing.md).
+`.github/workflows/docker.yml` publishes both, for `linux/amd64` and `linux/arm64` under one tag, so Docker pulls the one that matches the host: an Apple silicon Mac running Colima or Docker Desktop gets arm64 and runs it without emulation. Every pull request builds them for both platforms, each on a runner of that architecture, and publishes nothing. Each reports the version it was stamped with on `/health`, the API only to a caller with a key; see [releasing.md](releasing.md).
 
 | Image | Holds |
 |---|---|
