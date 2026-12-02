@@ -2,7 +2,7 @@
 
 The sidecar can send its model work to another machine. QMD still owns retrieval on the node that holds the index: full-text search, vector lookup, fusion and caching all stay in the sidecar's process. Only the three model operations move: embedding, reranking and query expansion.
 
-**Status: run on one real GPU.** The worker and the parity benchmark have run on a Windows desktop with an RTX 5080, using real models and a real index. The sidecar and the API have run on it in compose, on one host. The Mac, the services and a worker on another machine have not; see [What has and has not been verified](#what-has-and-has-not-been-verified). `MEMORIA_QMD_LLM=local` remains the default, and local mode loads none of this code.
+**Status: run on two real GPUs.** The worker and the parity benchmark have run on a Windows desktop with an RTX 5080, using real models and a real index. The sidecar and the API have run on it in compose, on one host, and on a Mac mini (M4 Pro, Metal) with the worker under launchd. A worker on another machine has not; see [What has and has not been verified](#what-has-and-has-not-been-verified). `MEMORIA_QMD_LLM=local` remains the default, and local mode loads none of this code.
 
 **The reranker transport is decided:** llama-server, given the exact tokens in-process QMD would score. [The decision](#the-decision) has the numbers.
 
@@ -16,7 +16,7 @@ memoria-qmd sidecar ── index.sqlite, full-text and vector search, fusion, ll
 memoria-worker ── auth, validation, truncation, health
     │  HTTP, loopback only
     ▼
-llama-server × 3 ── Qwen3-Embedding-0.6B, Qwen3-Reranker-4B, qmd-query-expansion-1.7B
+llama-server × 3 ── Qwen3-Embedding-0.6B, Qwen3-Reranker-0.6B, qmd-query-expansion-1.7B
 ```
 
 ## Turning it on
@@ -116,12 +116,12 @@ These are runtime controls, held in the sidecar's memory and never written anywh
 
 ## The models
 
-Memoria does not use QMD's default embedding and reranking models. `deploy/compose.yaml` and the worker's defaults name these instead:
+Memoria does not use QMD's default embedding model, and takes its reranker from another publisher. `deploy/compose.yaml` and the worker's defaults name these:
 
 | Role | Model | File | QMD's name for it |
 |---|---|---|---|
 | Embedding | Qwen3-Embedding-0.6B, 1024 dimensions | `Qwen3-Embedding-0.6B-Q8_0.gguf` | `hf:Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf` |
-| Reranking | Qwen3-Reranker-4B | `Qwen3-Reranker-4B.Q8_0.gguf` | `hf:giladgd/Qwen3-Reranker-4B-GGUF/Qwen3-Reranker-4B.Q8_0.gguf` |
+| Reranking | Qwen3-Reranker-0.6B | `Qwen3-Reranker-0.6B.Q8_0.gguf` | `hf:giladgd/Qwen3-Reranker-0.6B-GGUF/Qwen3-Reranker-0.6B.Q8_0.gguf` |
 | Expansion | QMD's own, unchanged | `qmd-query-expansion-1.7B-q4_k_m.gguf` | `hf:tobil/qmd-query-expansion-1.7B-gguf/qmd-query-expansion-1.7B-q4_k_m.gguf` |
 
 **Why.** Measured on a redacted copy of the real corpus with 61 known-item questions:
@@ -135,9 +135,21 @@ Memoria does not use QMD's default embedding and reranking models. `deploy/compo
 
 Qwen3-Embedding with the fixed blend beat the stock setup on recall at 5 by 0.14 (p = 0.004), and with the 4B reranker MRR rose 0.152 (p = 0.01). Expansion doubled latency and added nothing. The fixed blend is the patch described in [deployment.md](deployment.md#memory-and-large-documents). Search cannot turn expansion off yet: a plain query is always expanded.
 
-**The reranker file must carry rerank metadata.** The worker scores with the template in `tokenizer.chat_template.rerank`. giladgd's 4B GGUFs have it, word for word the same as QMD's 0.6B. Other conversions may not. EmbeddingGemma 2 does not load in the llama.cpp QMD bundles.
+**Why the 0.6B reranker, when the 4B ranked better.** On a Mac the 4B is about six times slower than the 0.6B (below), and every reranked search outran the sidecar's 20 s rerank timeout and came back `no_rerank`. So the default is the 0.6B, which is the size QMD itself reranks with. Its ranking quality with Qwen3-Embedding on this corpus has not been measured. A pool of CUDA workers can still run the 4B: set the sidecar's `QMD_RERANK_MODEL` to `hf:giladgd/Qwen3-Reranker-4B-GGUF/Qwen3-Reranker-4B.Q8_0.gguf` and each worker's `MEMORIA_WORKER_RERANK_MODEL` to that file, together, since a worker reporting another rerank file gets no rerank work. An existing worker needs the new file in its model folder before it is updated, as it looks for the default by name.
 
-**On the RTX 5080,** with llama.cpp b12110 on CUDA, the three take about 9.6 GB of VRAM, against 4.2 GB for QMD's defaults; the 4B's server holds about 4.7 GB of it. Reranking 10 passages of 3,000 characters takes about 0.85 s, embedding runs at about 62 chunks a second, and a reranked search took 6 to 11 s while the same GPU was embedding. The Mac has not run the 4B. In-process QMD with two 4B contexts reached 15 GB; the worker runs it as two slots of 4,096 tokens.
+**The reranker file must carry rerank metadata.** The worker scores with the template in `tokenizer.chat_template.rerank`. giladgd's 0.6B and 4B GGUFs have it, word for word the same as QMD's 0.6B. Other conversions may not. EmbeddingGemma 2 does not load in the llama.cpp QMD bundles.
+
+**On the RTX 5080,** with llama.cpp b12110 on CUDA and the 4B reranker, the three take about 9.6 GB of VRAM, against 4.2 GB for QMD's defaults; the 4B's server holds about 4.7 GB of it. Reranking 10 passages of 3,000 characters takes about 0.85 s, embedding runs at about 62 chunks a second, and a reranked search took 6 to 11 s while the same GPU was embedding. In-process QMD with two 4B contexts reached 15 GB; the worker runs it as two slots of 4,096 tokens. The 0.6B has not been timed on the 5080.
+
+**On a Mac mini with an M4 Pro,** with Homebrew's llama.cpp (build 12774) on Metal, measured on 2026-12-02 on a machine busy with other work. Reranking, straight to the worker, median of three:
+
+| Passages | 4B | 0.6B |
+|---|---|---|
+| 10 × 3,000 characters | 10.0 s | 1.6 s |
+| 20 × 3,000 characters | 20.1 s | 3.1 s |
+| 10 × 12,000 characters | 40.0 s | 6.5 s |
+
+Both are linear in the text, the 4B at about 1 s a passage. A reranked search through the API (`memoria query --limit 10`, 20 unique queries, idle before each) took a median of 20.3 s with the 4B, every one `no_rerank`. With the 0.6B it took a median of 5.5 s (95th percentile 6.3 s) at QMD's default of 40 candidates, and 2.9 s (3.2 s) with `--candidate-limit 10`, none degraded. Embedding runs at about 7 chunks a second. With the 0.6B reranker the three `llama-server`s hold about 4.9 GB resident in unified memory.
 
 **Getting the files.** The worker finds a model in `MEMORIA_WORKER_MODEL_DIR`, or QMD's cache, by file name, with or without QMD's `hf_<owner>_` prefix. Download them from Hugging Face into a folder of their own, copy the expansion model in beside them, point `MEMORIA_WORKER_MODEL_DIR` at it, and check each file's SHA-256 against the one Hugging Face lists. Do not fetch them by running `qmd` with `QMD_EMBED_MODEL` or `QMD_RERANK_MODEL` set: QMD writes those into `models:` in its `index.yml`, where they then outrank the environment, and a later search under other names scored nothing.
 
@@ -486,8 +498,8 @@ The benchmark reports numbers and sets no thresholds. [The decision](#the-decisi
 | The sidecar and API on a real worker, outside Docker | Run on 2026-11-13: the worker, the sidecar from `sidecar/dist` in remote mode as compose configures it, and `Memoria.Api` on the same Windows desktop, over loopback. A migration of a copy of the real corpus embedded on the worker, then search over REST, MCP and the CLI, scoped keys, and the worker killed 1 s into a reranked search, which answered `no_rerank`. With the worker down, `/ready` showed `models.resident: false` and `warmup.done: false`, and the sidecar recovered 11 s after the worker restarted. A real Ctrl+C reached each process: the worker exited 0 in 1.3 s and took its three `llama-server`s with it; the API answered its search in flight and exited 0 in 2.0 s; the sidecar, mid-embed, exited in 2.3 s, or 11.6 s with a search in flight, and its job resumed on the next start. |
 | Scores match in-process QMD | Run: the benchmark above, on one machine. Close, not identical. |
 | GPU loading on CUDA | Run: `nvidia-smi` shows VRAM, utilization and power rising during requests. |
-| GPU loading on Metal | **Not run.** |
+| GPU loading on Metal | Run on an M4 Pro: `llama-server --list-devices` shows the Metal device, and GPU utilization went from 0% to 83–100% during the smoke script and embedding. |
 | A worker pool, or a worker on another machine | **Not run for real.** Everything here was one worker, on loopback or reached from containers on the same host. |
-| The NSSM and launchd scripts work | NSSM: run on the Windows desktop on 2026-11-13, CUDA working under the virtual account and the smoke script passing against the service; see [what was confirmed](deployment.md#confirmed-on-a-real-install). launchd: **not run for real**; see [what is unconfirmed](deployment.md#not-confirmed). |
+| The NSSM and launchd scripts work | NSSM: run on the Windows desktop on 2026-11-13, CUDA working under the virtual account and the smoke script passing against the service; see [what was confirmed](deployment.md#confirmed-on-a-real-install). launchd: run on a Mac mini on 2026-12-01, through `install-launchd.sh`, with the smoke script passing against the agent, and the agent stopped mid-search (answered `no_rerank`) and started again. |
 | Windows VRAM reading | Run: the parser's result matched real `nvidia-smi` output on one GPU. |
 | macOS thermal reading | Parsing tested against sample output, not against the real tool. |
