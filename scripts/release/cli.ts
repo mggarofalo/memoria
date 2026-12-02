@@ -47,7 +47,7 @@ const USAGE = `usage: release <command>
   read-checks <sha>          prove this token can read what validate reads, without judging the result
   verify-image <ref> <ver>   run an image and refuse unless /health reports the version to a key, and to no one else
   verify-sidecar-image <ref> <ver>  the same for the sidecar image, which must also hold no llama.cpp binaries
-  tag-image <ref@digest> <tag...>  point tags at a verified digest and confirm each resolves to it`;
+  tag-image <ref@digest...> <tag...>  point tags at verified digests, several as one index, and confirm each resolves to it`;
 
 class ReleaseError extends Error {}
 
@@ -200,16 +200,41 @@ function verifySidecarImageCommand(tools: Tools, image: string | undefined, vers
   }
 }
 
-/** Point tags at a verified digest without rebuilding, then confirm each tag resolves to exactly that digest. */
-function tagImageCommand(tools: Tools, image: string | undefined, tags: readonly string[]): void {
-  const digest = image?.split("@")[1];
-  if (image === undefined || digest === undefined || tags.length === 0) fail("tag-image needs an image@digest and at least one tag");
-  // By default this wraps a single image in a new index, which has a different digest; the check below would catch it.
-  tools.docker(["buildx", "imagetools", "create", "--prefer-index=false", ...tags.flatMap((tag) => ["-t", tag]), image]);
+interface Manifest {
+  digest?: string;
+  manifests?: { digest: string }[];
+}
+
+function inspectManifest(tools: Tools, tag: string): Manifest {
+  return JSON.parse(tools.docker(["buildx", "imagetools", "inspect", tag, "--format", "{{json .Manifest}}"])) as Manifest;
+}
+
+/** The digest of the index a tag resolves to, refused unless that index lists exactly the verified digests. */
+function verifiedIndex(tools: Tools, tag: string, digests: readonly string[]): string {
+  const index = inspectManifest(tools, tag);
+  const listed = (index.manifests ?? []).map((entry) => entry.digest).sort();
+  if (index.digest === undefined || listed.join() !== [...digests].sort().join()) fail(`${tag} lists ${listed.join(", ") || "nothing"}, not the verified ${digests.join(", ")}`);
+  return index.digest;
+}
+
+/**
+ * Point tags at verified digests without rebuilding, then confirm each tag resolves to them. One digest is tagged as it is. Several, one per platform,
+ * are joined into one index, and every tag must resolve to the same index, which lists exactly those digests and nothing else.
+ */
+function tagImageCommand(tools: Tools, args: readonly string[]): void {
+  const sources = args.filter((arg) => arg.includes("@"));
+  const tags = args.slice(sources.length);
+  const digests = sources.map((source) => source.slice(source.indexOf("@") + 1));
+  if (sources.length === 0 || tags.length === 0 || tags.some((tag) => tag.includes("@")) || digests.includes("")) {
+    fail("tag-image needs one or more image@digest and at least one tag");
+  }
+  // By default one image is wrapped in a new index, which has a different digest; the check below would catch it.
+  tools.docker(["buildx", "imagetools", "create", "--prefer-index=false", ...tags.flatMap((tag) => ["-t", tag]), ...sources]);
+  const expected = digests.length === 1 ? (digests[0] as string) : verifiedIndex(tools, tags[0] as string, digests);
   for (const tag of tags) {
-    const manifest = JSON.parse(tools.docker(["buildx", "imagetools", "inspect", tag, "--format", "{{json .Manifest}}"])) as { digest?: string };
-    if (manifest.digest !== digest) fail(`${tag} resolves to ${manifest.digest ?? "nothing"}, not the verified ${digest}`);
-    tools.print(`${tag} -> ${digest}`);
+    const resolved = inspectManifest(tools, tag).digest;
+    if (resolved !== expected) fail(`${tag} resolves to ${resolved ?? "nothing"}, not the verified ${expected}`);
+    tools.print(`${tag} -> ${expected}`);
   }
 }
 
@@ -297,7 +322,7 @@ function dispatch(args: readonly string[], tools: Tools): void {
     case "verify-sidecar-image":
       return verifySidecarImageCommand(tools, first, args[2]);
     case "tag-image":
-      return tagImageCommand(tools, first, args.slice(2));
+      return tagImageCommand(tools, args.slice(1));
     default:
       fail(USAGE);
   }

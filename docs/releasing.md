@@ -68,14 +68,20 @@ Nothing else holds a version. `package.json` says `0.0.0`, the csproj says `0.0.
 | Job | Runs on | Permissions | Does |
 |---|---|---|---|
 | `Validate Release Tag` | tags | `contents: read`, `checks: read` | the gate above |
-| `Docker Image` | everything | `contents: read` | builds locally, checks that `/health` names no version anonymously and the right one to a key it bootstraps; publishes nothing |
-| `Publish Image` | `main`, tags | `contents: read`, `packages: write` | pushes by digest with no tag, runs that exact digest and checks `/health`, then points the tags at the digest and confirms each one resolves to it |
-| `Attest Image Provenance` | tags | `contents: read`, `id-token: write`, `attestations: write` | attests the verified digest |
-| `Sidecar Image` | everything | `contents: read` | builds the sidecar image, starts it on a fresh index, checks `/health` and that it holds no llama.cpp binaries; publishes nothing |
+| `Build Image (amd64)`, `Build Image (arm64)` | everything | `contents: read` | builds the image for one platform on a runner of that architecture, checks that `/health` names no version anonymously and the right one to a key it bootstraps; publishes nothing |
+| `Docker Image` | everything | none | the required check: passes only when both platforms' `Build Image` passed |
+| `Push Image (amd64)`, `Push Image (arm64)` | `main`, tags | `contents: read`, `packages: write` | builds one platform on its own architecture, pushes it by digest with no tag, and runs that exact digest and checks `/health` |
+| `Publish Image` | `main`, tags | `contents: read`, `packages: write` | joins the two verified digests into one multi-platform index, points the tags at it, and confirms each tag resolves to that index and that it lists exactly those digests |
+| `Attest Image Provenance` | tags | `contents: read`, `id-token: write`, `attestations: write` | attests the index |
+| `Build Sidecar Image (amd64)`, `Build Sidecar Image (arm64)` | everything | `contents: read` | builds the sidecar image for one platform, starts it on a fresh index, checks `/health` and that it holds no llama.cpp binaries; publishes nothing |
+| `Sidecar Image` | everything | none | the required check, for both `Build Sidecar Image` jobs |
+| `Push Sidecar Image (amd64)`, `Push Sidecar Image (arm64)` | `main`, tags | `contents: read`, `packages: write` | the same as `Push Image`, for `ghcr.io/mggarofalo/memoria-qmd` |
 | `Publish Sidecar Image` | `main`, tags | `contents: read`, `packages: write` | the same as `Publish Image`, for `ghcr.io/mggarofalo/memoria-qmd` |
-| `Attest Sidecar Image Provenance` | tags | `contents: read`, `id-token: write`, `attestations: write` | attests that verified digest |
+| `Attest Sidecar Image Provenance` | tags | `contents: read`, `id-token: write`, `attestations: write` | attests that index |
 
-`Publish Image` waits for `Sidecar Image` too, so a release whose sidecar image fails publishes neither: compose runs both at one version.
+Nothing is emulated. The sidecar's native modules, `better-sqlite3` among them, are installed or compiled inside the build on each platform's own runner, and every platform's image is run before any tag points at it. Each platform has its own build cache.
+
+The `Push Image` jobs wait for `Sidecar Image` too, so a release whose sidecar image fails publishes neither: compose runs both at one version.
 
 A pull request that touches the CLI, the services, or the release tooling runs the `release.yml` build job with the version `0.0.0-dryrun`, stopping before anything is published.
 
