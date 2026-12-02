@@ -147,6 +147,8 @@ test("launchd: the plist holds a path, not the token, and everything is private"
   assert.match(plist, /<key>MEMORIA_WORKER_TOKEN_FILE<\/key>/);
   assert.doesNotMatch(plist, /<key>MEMORIA_WORKER_TOKEN<\/key>/);
   assert.match(plist, /<key>Umask<\/key><integer>63<\/integer>/);
+  // Background would throttle CPU and I/O on the interactive search path.
+  assert.match(plist, /<key>ProcessType<\/key><string>Standard<\/string>/);
   assert.equal(await readFile(f.tokenFile, "utf8"), `${SECRET_CANARY}\n`);
   assert.equal(await modeOf(f.plist), 0o600);
   assert.equal(await modeOf(f.tokenFile), 0o600);
