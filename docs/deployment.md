@@ -231,7 +231,7 @@ The API runs with a 1 GiB heap (`DOTNET_GCHeapHardLimit`), the least ingest is s
 | `memoria-qmd-index` | the QMD index, and the job queue's file, which also holds the documents set aside from embedding | Rebuildable, by running the first-run command and then `POST /reindex` with `embed: true` on the sidecar, which re-embeds everything on the workers. Backed up anyway, as restoring it is much cheaper: see [Backups](#backups). Deletes are kept in `control.db`, not here. |
 | `memoria-qmd-config` | QMD's own config, used only by the `qmd` CLI. Memoria writes no collection there, so unless you add one it names none, and the CLI writes only its model names | Rebuildable. The sidecar reads its collections from the index, and a missing or empty config removes none of them. See [lost collection records](#lost-collection-records). |
 
-Keep them on a local disk, as SQLite's WAL mode does not work over a network share. A volume's name carries the compose project's, `memoria` here; `docker volume ls` shows it.
+Keep them on a local disk, as SQLite's WAL mode does not work over a network share. A volume's name carries the compose project's, `memoria`, which `compose.yaml` sets with `name:`; `docker volume ls` shows it. A deployment made before `compose.yaml` set it, without `COMPOSE_PROJECT_NAME`, has volumes named `deploy_*`, after the file's folder. Keep it on them with `COMPOSE_PROJECT_NAME=deploy` in `deploy/.env`, which outranks `name:`. Without it, `up` stops on the old containers' fixed names while they exist, and once they are removed it starts on new, empty volumes.
 
 ### What a delete removes, and when
 
