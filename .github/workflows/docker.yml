@@ -176,6 +176,8 @@ jobs:
   publish:
     name: Publish Image
     needs: publish-build
+    # Without its own if, the implicit success() also checks the gate, which is skipped on a push to main.
+    if: ${{ !cancelled() && needs.publish-build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -368,6 +370,8 @@ jobs:
   sidecar-publish:
     name: Publish Sidecar Image
     needs: sidecar-publish-build
+    # Without its own if, the implicit success() also checks the gate, which is skipped on a push to main.
+    if: ${{ !cancelled() && needs.sidecar-publish-build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
