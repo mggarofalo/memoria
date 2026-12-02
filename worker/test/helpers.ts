@@ -40,9 +40,21 @@ export const handOverPort: SpawnFn = (command, args, options) => {
   const port = Number(args[args.indexOf("--port") + 1]);
   // A check that arrives before the handover is turned away at once, rather than left waiting on a socket no one serves.
   const held = createServer((socket) => socket.destroy());
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    held.close();
+  };
+  // Our copy of the socket stays open until the child says it is listening on its own. Closed as soon as the handle is sent, on macOS the
+  // child's copy can come up broken: it accepts every connection and reads end-of-file at once, so the server never answers and is never
+  // marked ready. Linux does not do this.
   const tell = (message: { listen: "handle" | "port" }, handle?: Server) => {
-    if (!child.connected) return void held.close();
-    child.send(message, handle, () => held.close());
+    if (!child.connected) return release();
+    if (!handle) return void child.send(message, release);
+    child.once("message", release);
+    child.once("exit", release);
+    child.send(message, handle, (err) => (err ? release() : undefined));
   };
   // A failed bind means something else holds the port. Once bound, any error on the held socket is moot, as it closes at the handover.
   held.once("error", () => tell({ listen: "port" }));
