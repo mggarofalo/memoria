@@ -68,13 +68,14 @@ function prepare(): void {
   docker(["build", "--quiet", "-t", `ghcr.io/mggarofalo/memoria:${VERSION}`, "--build-arg", `MEMORIA_VERSION=${VERSION}`, "."]);
   docker(["build", "--quiet", "-t", `ghcr.io/mggarofalo/memoria-qmd:${VERSION}`, "--build-arg", `MEMORIA_VERSION=${VERSION}`, "sidecar"]);
   const workers = [{ name: "gpu", url: "http://mock-worker:8383", tokenEnv: "MEMORIA_WORKER_TOKEN_GPU", priority: 1 }];
+  writeFileSync(path.join(dir, "worker-tokens.env"), `MEMORIA_WORKER_TOKEN_GPU=${WORKER_TOKEN}\n`, { mode: 0o600 });
   writeFileSync(path.join(dir, "check.env"), [
     `MEMORIA_VERSION=${VERSION}`,
     `MEMORIA_SIDECAR_SECRET=${randomBytes(32).toString("base64url")}`,
     `MEMORIA_PROXY_NETWORK=${PROXY_NETWORK}`,
     `MEMORIA_INGEST_DIGEST_KEY=${randomBytes(32).toString("base64url")}`,
     `MEMORIA_QMD_WORKERS=${JSON.stringify(workers)}`,
-    `MEMORIA_WORKER_TOKEN_GPU=${WORKER_TOKEN}`,
+    `MEMORIA_WORKER_TOKENS_ENV_FILE=${path.join(dir, "worker-tokens.env")}`,
     "",
   ].join("\n"));
   // Only what a check needs: its own names and port, a fast heartbeat, and the worker host, which starts stopped.

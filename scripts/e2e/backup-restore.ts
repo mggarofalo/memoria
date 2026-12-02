@@ -75,6 +75,7 @@ function prepare(): void {
   run("docker", ["build", "--quiet", "-t", `ghcr.io/mggarofalo/memoria-qmd:${VERSION}`, "--build-arg", `MEMORIA_VERSION=${VERSION}`, "sidecar"]);
   writeFileSync(path.join(dir, "restic-password"), `${randomBytes(32).toString("base64url")}\n`, { mode: 0o600 });
   const workers = [{ name: "gpu", url: "http://mock-worker:8383", tokenEnv: "MEMORIA_WORKER_TOKEN_GPU", priority: 1 }];
+  writeFileSync(path.join(dir, "worker-tokens.env"), "MEMORIA_WORKER_TOKEN_GPU=mock-worker-token-0123456789\n", { mode: 0o600 });
   writeFileSync(path.join(dir, "check.env"), [
     `MEMORIA_VERSION=${VERSION}`,
     `MEMORIA_SIDECAR_SECRET=${randomBytes(32).toString("base64url")}`,
@@ -82,7 +83,7 @@ function prepare(): void {
     `MEMORIA_PROXY_NETWORK=${PROJECT}-proxy`,
     `MEMORIA_INGEST_DIGEST_KEY=${randomBytes(32).toString("base64url")}`,
     `MEMORIA_QMD_WORKERS=${JSON.stringify(workers)}`,
-    "MEMORIA_WORKER_TOKEN_GPU=mock-worker-token-0123456789",
+    `MEMORIA_WORKER_TOKENS_ENV_FILE=${path.join(dir, "worker-tokens.env")}`,
     `MEMORIA_BACKUP_PASSWORD_FILE=${path.join(dir, "restic-password")}`,
     `MEMORIA_BACKUP_REPOSITORY=${PROJECT}-repository`,
     "",

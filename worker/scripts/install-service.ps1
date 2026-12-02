@@ -33,7 +33,7 @@
 param(
     [string]$ServiceName = "memoria-worker",
     [string]$BindHost = "127.0.0.1",
-    # The worker serves plain http. For binding a WireGuard tunnel address, the intended setup.
+    # The worker serves plain http. For binding an address only an encrypted tunnel or this machine can reach.
     [switch]$AllowHttpOnPrivateNetwork,
     [int]$Port = 8383,
     [string]$TokenFile = "",
@@ -79,7 +79,7 @@ if (-not (Test-MemoriaLoopback -BindHost $BindHost) -and $null -eq $token) {
     throw "A token is required when binding $BindHost. Pass -TokenFile or set MEMORIA_WORKER_TOKEN."
 }
 if (-not (Test-MemoriaLoopback -BindHost $BindHost) -and -not $AllowHttpOnPrivateNetwork) {
-    throw "The worker serves plain http, so its token and every text it embeds are in clear unless the network itself is encrypted. On a WireGuard tunnel, which is the intended setup, pass -AllowHttpOnPrivateNetwork. See docs/deployment.md."
+    throw "The worker serves plain http, so its token and every text it embeds cross that link in clear. Pass -AllowHttpOnPrivateNetwork only if nobody else can read it: an encrypted tunnel, or a link that never leaves this machine, such as to a VM or container on it. See docs/deployment.md."
 }
 
 if ([string]::IsNullOrWhiteSpace($InstallDir)) { $InstallDir = Join-Path $env:ProgramFiles "Memoria\$ServiceName" }

@@ -161,12 +161,14 @@ function prepare(): void {
 
   // The sidecar's compose values. The API's are set so the file is valid, though only the sidecar runs here.
   const workers = [{ name: "gpu", url: WORKER_URL, tokenEnv: "MEMORIA_WORKER_TOKEN_GPU", priority: 1 }];
+  writeFileSync(path.join(deploy, "worker-tokens.env"), `MEMORIA_WORKER_TOKEN_GPU=${WORKER_TOKEN}\n`, { mode: 0o600 });
   writeFileSync(path.join(deploy, "check.env"), [
     `MEMORIA_VERSION=${VERSION}`,
     `MEMORIA_SIDECAR_SECRET=${randomBytes(32).toString("base64url")}`,
     `MEMORIA_INGEST_DIGEST_KEY=${randomBytes(32).toString("base64url")}`,
     `MEMORIA_QMD_WORKERS=${JSON.stringify(workers)}`,
-    `MEMORIA_WORKER_TOKEN_GPU=${WORKER_TOKEN}`,
+    // Where the API host has this folder.
+    "MEMORIA_WORKER_TOKENS_ENV_FILE=/deploy/worker-tokens.env",
     "",
   ].join("\n"), { mode: 0o600 });
   writeFileSync(path.join(deploy, "check.yaml"), "services:\n  memoria-qmd:\n    environment:\n      MEMORIA_QMD_WORKER_POLL_MS: \"1000\"\n");

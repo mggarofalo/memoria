@@ -55,7 +55,7 @@ MEMORIA_WORKER_TOKEN=... ./scripts/install-launchd.sh --host 192.168.1.30 --allo
 | Variable | Default | Purpose |
 |---|---|---|
 | `MEMORIA_WORKER_HOST` | `127.0.0.1` | Must be a literal loopback or private address. Wildcards, public addresses and host names are refused. |
-| `MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK` | `0` | Required to bind a non-loopback address: the worker serves plain http, so the network itself must be encrypted (a WireGuard tunnel). See [Requests](#requests). |
+| `MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK` | `0` | Required to bind a non-loopback address: the worker serves plain http, so set it only where nobody else can read the link (an encrypted tunnel such as WireGuard, or a link that never leaves the machine). See [Requests](#requests). |
 | `MEMORIA_WORKER_ALLOWED_HOSTS` | unset | DNS names a request may arrive under besides `localhost`, comma-separated. An IP address always works. |
 | `MEMORIA_WORKER_PORT` | `8383` | Port. |
 | `MEMORIA_WORKER_TOKEN` | unset | Bearer token. Required off loopback. At least 16 characters. For development: services use the file below. |
@@ -118,4 +118,4 @@ Tests launch `test/fixtures/fake-llama-server.ts` as a real child process in pla
 
 ## Requests
 
-`POST` bodies must be sent as `application/json`, or the worker answers 415. A browser can send `text/plain` to any address with no preflight, and cannot send this. Any `Origin` gets a 403, and a host name not in `MEMORIA_WORKER_ALLOWED_HOSTS` gets a 421, though an IP address and `localhost` always work. Between hosts the worker runs on a WireGuard tunnel, speaking plain http with the tunnel doing the encrypting, so binding a tunnel address needs `MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK=1`, or `-AllowHttpOnPrivateNetwork` or `--allow-http-on-private-network` on the installers: see [`docs/deployment.md`](../docs/deployment.md).
+`POST` bodies must be sent as `application/json`, or the worker answers 415. A browser can send `text/plain` to any address with no preflight, and cannot send this. Any `Origin` gets a 403, and a host name not in `MEMORIA_WORKER_ALLOWED_HOSTS` gets a 421, though an IP address and `localhost` always work. The worker speaks plain http, so binding an address other than loopback, which should be one only an encrypted tunnel or this machine can reach, needs `MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK=1`, or `-AllowHttpOnPrivateNetwork` or `--allow-http-on-private-network` on the installers: see [`docs/deployment.md`](../docs/deployment.md).
