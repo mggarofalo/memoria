@@ -161,7 +161,7 @@ function checkTokenStrength(token: string): void {
 
 function checkPlaintextOptIn(host: string, env: NodeJS.ProcessEnv): void {
   if (isLoopback(host) || ["1", "true", "yes", "on"].includes((env.MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK ?? "").trim().toLowerCase())) return;
-  throw new Error(`The worker serves plain http, and MEMORIA_WORKER_HOST (${host}) is not loopback, so its token and every text it embeds are in clear unless the network itself is encrypted. On a WireGuard tunnel, which is the intended setup, set MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK=1. See docs/deployment.md.`);
+  throw new Error(`The worker serves plain http, and MEMORIA_WORKER_HOST (${host}) is not loopback, so its token and every text it embeds cross that link in clear. Set MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK=1 only if nobody else can read it: an encrypted tunnel, or a link that never leaves this machine, such as to a VM or container on it. See docs/deployment.md.`);
 }
 
 function readAllowedHosts(env: NodeJS.ProcessEnv): ReadonlySet<string> {

@@ -40,7 +40,7 @@ Everything is an environment variable, except that in remote LLM mode the worker
 | Variable | Default | Purpose |
 |---|---|---|
 | `MEMORIA_QMD_HOST` | `127.0.0.1` | Bind address. The image sets `0.0.0.0`, which only its bridge network can reach. |
-| `MEMORIA_QMD_ALLOW_HTTP_ON_PRIVATE_NETWORK` | `0` | Required to bind a non-loopback address or use a plain-http worker URL: the sidecar serves plain http, so the network itself must be encrypted (a WireGuard tunnel). See [`docs/deployment.md`](../docs/deployment.md). |
+| `MEMORIA_QMD_ALLOW_HTTP_ON_PRIVATE_NETWORK` | `0` | Required to bind a non-loopback address or use a plain-http worker URL: the sidecar serves plain http, so set it only where nobody else can read the link (an encrypted tunnel such as WireGuard, or a link that never leaves the machine). See [`docs/deployment.md`](../docs/deployment.md). |
 | `MEMORIA_QMD_PORT` | `8282` | Port. |
 | `MEMORIA_QMD_SECRET` | unset | Bearer secret. Required unless bound to loopback. For development: services use the file below. |
 | `MEMORIA_QMD_SECRET_FILE` | unset | Read the secret from this file at startup: one line of UTF-8, with surrounding whitespace ignored. Setting both this and `MEMORIA_QMD_SECRET` is an error. On POSIX the sidecar refuses to start if group or others have any access to the file (`chmod 600`). `MEMORIA_QMD_WORKER_TOKEN_FILE` works the same way. |

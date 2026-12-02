@@ -100,7 +100,7 @@ function checkWorkerUrl(raw: string, setting: string, env: NodeJS.ProcessEnv): U
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`${setting} must be http or https`);
   if (url.username !== "" || url.password !== "") throw new Error(`${setting} must not contain credentials; use a token setting`);
   if (url.search !== "" || url.hash !== "") throw new Error(`${setting} must not contain a query or fragment`);
-  if (url.protocol === "http:" && !isLoopbackHost(url.hostname.replace(/^\[|\]$/g, ""))) requirePlaintextOptIn(env, `${setting} is plain http to another machine`);
+  if (url.protocol === "http:" && !isLoopbackHost(url.hostname.replace(/^\[|\]$/g, ""))) requirePlaintextOptIn(env, `${setting} is plain http, and not to loopback`);
   return url;
 }
 
@@ -287,13 +287,13 @@ function checkSecretStrength(secret: string, setting: string): void {
 }
 
 /**
- * The services speak plain http, which is the intended setup on a WireGuard tunnel: the
- * tunnel does the encrypting. Nothing here can tell a tunnel from an open LAN, so whoever
- * deploys it has to say which this is. See docs/deployment.md.
+ * The services speak plain http, which is safe only on a link nobody else can read: an
+ * encrypted tunnel, or one that never leaves the machine. Nothing here can tell either from
+ * an open LAN, so whoever deploys it has to say which this is. See docs/deployment.md.
  */
 function requirePlaintextOptIn(env: NodeJS.ProcessEnv, what: string): void {
   if (readBool(env.MEMORIA_QMD_ALLOW_HTTP_ON_PRIVATE_NETWORK, false)) return;
-  throw new Error(`${what}, so the secret and transcripts are in clear unless the network itself is encrypted. On a WireGuard tunnel, which is the intended setup, set MEMORIA_QMD_ALLOW_HTTP_ON_PRIVATE_NETWORK=1. See docs/deployment.md.`);
+  throw new Error(`${what}, so the secret and transcripts cross that link in clear. Set MEMORIA_QMD_ALLOW_HTTP_ON_PRIVATE_NETWORK=1 only if nobody else can read it: an encrypted tunnel, or a link that never leaves this machine, such as to a VM or container on it. See docs/deployment.md.`);
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "::1", "0:0:0:0:0:0:0:1"]);
