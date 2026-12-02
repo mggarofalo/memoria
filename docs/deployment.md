@@ -1,26 +1,26 @@
 # Deploying Memoria
 
-One host runs the API and the sidecar, and workers on other machines run the models.
+One host runs the API and the sidecar, and workers run the models: on other machines, or on the same Mac (see [Single Mac host](#single-mac-host)).
 
 ```
 laptop / desktop / phone / cloud agents
         │  HTTPS through the reverse proxy, on its own network
         ▼
   Memoria.Api         container, ghcr.io/mggarofalo/memoria, port 8080      ┐
-        │  one bridge network, by service name, nothing between          │ the Linux
+        │  one bridge network, by service name, nothing between          │ the
         ▼                                                                 │ API host
   memoria-qmd         container, ghcr.io/mggarofalo/memoria-qmd, no port  │
         │                                                                 │
         ├── QMD index, collection roots          volumes                  ┘
         │
-        │  WireGuard
+        │  WireGuard to other machines, or loopback on a single Mac
         ▼
-  memoria-worker      the GPU PC and the laptop: embedding, reranking, expansion
+  memoria-worker      GPU hosts: embedding, reranking, expansion
 ```
 
 ## Decision: two images, one host
 
-The API and the sidecar are two images and two compose services on the Linux API host:
+The API and the sidecar are two images and two compose services on the API host, a Linux machine or a Colima VM on a Mac:
 
 - **Nothing may sit between them,** and on one bridge network nothing does. The sidecar publishes no port, so only the API can reach it. See [below](#nothing-may-sit-between-the-api-and-the-sidecar).
 - **The host runs no model.** Model work goes to workers, so the sidecar needs no GPU, and its image holds no llama.cpp binaries. It cannot run a model even if configured to.
@@ -111,12 +111,17 @@ an RTX 5080: NSSM 2.24-101 from `winget`, llama.cpp b12360 (CUDA 13.5) under
 - Stopping the service sends the worker SIGINT. It logged its shutdown, the service
   stopped in 0.8 s, no `llama-server` was left, and the VRAM was released.
 
+On 2026-12-01 the worker was installed with `install-launchd.sh` on a Mac mini with
+an M4 Pro, Homebrew's llama.cpp on Metal, bound to loopback. `launchctl bootstrap`
+loaded the mode 600 plist, the worker read its token from the mode 600 file, and the
+smoke script passed 8 of 8 against the agent. On `launchctl bootout` the worker logged
+SIGTERM and every `llama-server` exited within about 5 s.
+
 ### Not confirmed
 
 - NSSM rotating the log under the account. It is configured, but a 10 MiB log was not
   reached.
-- The launchd script on a Mac: `launchctl bootstrap` with the mode 600 plist, the
-  `Umask` key's effect on the log files, and the worker reading the token file.
+- The launchd script's `Umask` key's effect on the log files.
 
 ## Collection root permissions
 
@@ -354,7 +359,7 @@ This key has only the `admin` scope and cannot read the corpus. Issue clients th
 
 ## Nothing may sit between the API and the sidecar
 
-Ingest runs with the API and the sidecar on one Linux host, as two compose services on one bridge network, with the API calling the sidecar by service name and **no published sidecar port**. Run one API instance.
+Ingest runs with the API and the sidecar on one host, as two compose services on one bridge network, with the API calling the sidecar by service name and **no published sidecar port**. Run one API instance.
 
 The rule: **nothing may sit between the API and the sidecar.** No reverse proxy, no TLS terminator, no load balancer, no `docker-proxy` from a published port, and no gateway that buffers a request or answers for the sidecar. The reason is that a write is tied to its connection. If the API dies or gives up on a write, its connection closes, and the sidecar drops the write just before it would land. Anything holding its own connection to the sidecar keeps that write alive after the API has gone, and anything that answers 502 and forwards anyway makes the API take a write that may land for one that did not. Then a write can land after a delete has been answered, and only repeating the delete clears it.
 
@@ -372,7 +377,7 @@ Reaching the sidecar across a network instead still serves search, but weakens i
 
 ## The workers
 
-The sidecar sends embedding, reranking and query expansion to workers on other machines, over WireGuard. List them in `MEMORIA_QMD_WORKERS`, which names the variable holding each token, never the token. For example, with tunnel addresses as in the table below:
+The sidecar sends embedding, reranking and query expansion to workers: on other machines over WireGuard, or on the same Mac over its loopback. List them in `MEMORIA_QMD_WORKERS`, which names the variable holding each token, never the token. For example, with tunnel addresses as in the table below:
 
 ```json
 [
@@ -404,6 +409,8 @@ The host runs no model, so search keeps answering, from BM25 alone, and says so.
 `MEMORIA_QMD_LLM_FALLBACK` is `0` here, and the image holds no llama.cpp binaries, so turning it on does nothing either.
 
 ## Traffic between hosts: WireGuard
+
+This is for workers on other machines. A worker on the same Mac is reached over its loopback; see [Single Mac host](#single-mac-host).
 
 The sidecar and the API share a host and a bridge network, so only traffic to the workers leaves the host. It runs over a WireGuard tunnel: the services speak plain http on tunnel addresses, and the tunnel does the encrypting, including of the worker tokens and whole documents being embedded.
 
@@ -474,6 +481,38 @@ TLS is not the chosen setup.
 **Host names.** A request must arrive under an IP address, `localhost`, or a name in `MEMORIA_QMD_ALLOWED_HOSTS`, and any request carrying an `Origin` is refused. That stops a web page reaching the service through DNS rebinding. Compose lists `memoria-qmd`, the name the API calls it by. The worker has the same rule, with `MEMORIA_WORKER_ALLOWED_HOSTS`.
 
 **Secrets.** With no secret set, each run makes its own and nothing else can call it. Placeholders, the old README example and repeated characters are refused.
+
+## Single Mac host
+
+The API, the sidecar and the worker can all run on one Mac. This layout was run on a Mac mini with an M4 Pro on 2026-12-01 and 2026-12-02. The files are in [`deploy/macos/`](../deploy/macos/README.md).
+
+```
+tailnet clients ── tailscale serve (HTTPS) ── 127.0.0.1:8080
+                                                   │  Lima's port forward
+  Colima VM, profile "memoria" ────────────────────┼──────────────────────┐
+  Memoria.Api ── memoria-qmd    deploy/compose.yaml, unchanged            │
+  ─────────────────────│───────────────────────────────────────────────────┘
+                       │  http://192.168.5.2:8383, the Mac's loopback seen from the VM
+  memoria-worker  launchd agent, bound to 127.0.0.1, llama-server on Metal
+```
+
+**The VM.** `deploy/macos/install-colima-daemon.sh` writes a launchd daemon, `com.memoria.colima`, that starts a Colima profile of its own, `memoria`, at boot. Any other Colima profile on the Mac, `default` included, is left alone. Point compose at the profile's socket, `unix://$HOME/.colima/memoria/docker.sock`, and never at an inherited `DOCKER_HOST`. Compose itself is unchanged: `deploy/macos/env.example` holds the values for this layout.
+
+**The worker.** `worker/scripts/install-launchd.sh` installs it as a user agent bound to `127.0.0.1`. Inside a Colima VM the Mac's loopback is `192.168.5.2` (`host.docker.internal`), so the sidecar's worker list names `http://192.168.5.2:8383`. A request from the VM reached the worker on that address: 401 without the token, 200 with it. Traffic to the worker never leaves the Mac, so no tunnel is needed.
+
+**macOS has one loopback address.** Only `127.0.0.1` is configured on `lo0`; `127.0.0.2` and the rest of `127.0.0.0/8` do not answer until you add them with `ifconfig lo0 alias`, which does not survive a reboot. Bind the worker to `127.0.0.1`, not to an address of its own.
+
+**Metal.** `llama-server --list-devices` shows the Metal device, and GPU utilization went from 0% to 83–100% while the worker ran. The default reranker is the 0.6B because the 4B outran the sidecar's 20 s rerank timeout on every search here. A reranked search took a median of 5.5 s (95th percentile 6.3 s) at the default of 40 candidates, and 2.9 s (3.2 s) with 10. The candidate count is per request: `memoria query --candidate-limit 10`, or `candidateLimit` on `GET /v1/search`. [workers.md](workers.md#the-models) has the rest of the numbers.
+
+**One GPU serves embedding and search.** A bulk embed, such as a migration or a forced reindex, keeps the GPU busy with batches of 32 chunks, each taking 5 to 22 s. A search's query embedding waits behind them and times out after 10 s, so search answers with `no_vectors`, BM25 and the reranker only, until the embed ends. The sidecar's interactive slot does not help, as the GPU is the bottleneck, not the sidecar. Embedding ran at about 7 chunks a second, so a large corpus takes hours. Run bulk migrations and reindexes overnight.
+
+**Access over the tailnet.** `tailscale serve --bg --https=443 http://127.0.0.1:8080` puts the API on the tailnet with a certificate, and on nothing else; check that `tailscale funnel status` shows no Funnel. Requests reach the API through Lima's port forward, so the API sees each one from the gateway of the `memoria-proxy` network, not from `tailscale serve`. Set `MEMORIA_TRUSTED_PROXY` to that gateway, `IPAM.Config[0].Gateway` in `docker network inspect memoria-proxy`: the one address, not the subnet. Then run the check in [Tell the API who its proxy is](#tell-the-api-who-its-proxy-is): with a bad token through the tailnet, `RemoteIp` was the tailnet client, unchanged by a forged `X-Forwarded-For`, and straight to `127.0.0.1:8080` it was the gateway. Any local process that calls `127.0.0.1:8080` arrives from that gateway too, so it can choose its own failed-auth budget. Only processes running as you can do that, and they can already read your CLI credentials.
+
+**Backups.** `deploy/macos/backup-sftp.yaml` puts the restic repository on a NAS over SFTP, and `deploy/macos/backup.sh` runs one backup, for a nightly host job: `MEMORIA_ENV_FILE=~/.config/memoria/.env deploy/macos/backup.sh`, adding `--check` once a week. A first run with `--check` took 14 s. A restore is the [usual one](#restore), with `-f deploy/macos/backup-sftp.yaml` added.
+
+**After a reboot.** The Colima daemon starts the VM with nobody logged in, and both containers come back on their restart policy. The worker is a LaunchAgent, so it does not run until you log in. Until then `/ready` reads `degraded`, and search answers from BM25 alone, as in [With every worker down](#with-every-worker-down). Stopping the agent mid-search gave exactly that, and starting it again brought `/ready` back to `ready` in about 25 s. A full reboot has not been run yet.
+
+**The CLI's Keychain, from launchd's System domain.** A shell whose process tree launchd started in the System domain, such as a terminal app run as a system daemon, has only `/Library/Keychains/System.keychain` in its keychain search list. There `security` fails with status 195, and so does `memoria auth login`. `launchctl managername` prints `System` in such a shell. Use the CLI's [file backend](cli.md#the-file-backend) there, with `--backend file`.
 
 ## Memory and large documents
 
@@ -767,4 +806,4 @@ QMD itself is never reachable from anywhere. The sidecar is the only process tha
 - the API and the sidecar are the only containers on their network: `docker network inspect memoria_memoria`;
 - the API is the only Memoria container on the proxy's network: `docker network inspect memoria-proxy`;
 - the API's port is published on `127.0.0.1`, or, if on the LAN address, filtered in `DOCKER-USER`, as `ufw` does not filter it: `docker port memoria-api`;
-- each worker's port accepts only the API host's tunnel address.
+- each worker's port accepts only the API host's tunnel address, or, for a worker on the same Mac, is bound to `127.0.0.1`.
