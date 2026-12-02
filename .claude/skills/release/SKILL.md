@@ -92,7 +92,7 @@ gh run watch <release-run-id> --exit-status
 gh run watch <docker-run-id> --exit-status
 ```
 
-Two runs start from the tag: `Release` and `Docker`. Wait for both. The `Docker` run includes `Publish Image`, `Attest Image Provenance`, `Publish Sidecar Image` and `Attest Sidecar Image Provenance`, and all four must succeed.
+Two runs start from the tag: `Release` and `Docker`. Wait for both. The `Docker` run includes a `Push Image` and a `Push Sidecar Image` job for each of `amd64` and `arm64`, then `Publish Image`, `Attest Image Provenance`, `Publish Sidecar Image` and `Attest Sidecar Image Provenance`, and all of them must succeed.
 
 ### If a workflow fails
 
@@ -157,6 +157,13 @@ docker buildx imagetools inspect ghcr.io/mggarofalo/memoria-qmd:<version> --form
 docker buildx imagetools inspect ghcr.io/mggarofalo/memoria-qmd:latest --format "{{json .Manifest.Digest}}"
 ```
 
+Each version tag is one index holding both platforms. This must list `linux/amd64` and `linux/arm64` for each image:
+
+```bash
+docker buildx imagetools inspect ghcr.io/mggarofalo/memoria:<version>
+docker buildx imagetools inspect ghcr.io/mggarofalo/memoria-qmd:<version>
+```
+
 Verify the image reports the same version. It names its version only to a caller with a key, so this runs the image, bootstraps a throwaway admin key inside it, and asks with that key:
 
 ```bash
@@ -167,7 +174,7 @@ It refuses an image that names its version to an anonymous caller, and removes t
 
 ```bash
 node scripts/release/release.ts verify-sidecar-image ghcr.io/mggarofalo/memoria-qmd:<version> <version>
-``` If Docker is not available here, say so instead of claiming the image was checked, and point to the `Publish Image` job's "Verify the pushed digest" step instead.
+``` If Docker is not available here, say so instead of claiming the image was checked, and point to the "Verify the pushed digest" step of each `Push Image` and `Push Sidecar Image` job instead. Docker here runs only the platform of this machine.
 
 ## Step 8: Report
 

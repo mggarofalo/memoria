@@ -1,8 +1,12 @@
 name: Docker
 
-# `image` proves the Dockerfile on every event and holds no write permission.
-# `publish` runs on pushes to main and release tags: it pushes by digest, runs that
-# exact digest, and only then points tags at it, so what is tagged is what was checked.
+# Both images are built for linux/amd64 and linux/arm64, each on a runner of its own
+# architecture, so nothing is emulated and every platform's image is run before it ships.
+# `image-build` proves the Dockerfile on every event and holds no write permission; `image`
+# is the required check, passing only when every platform did. `publish-build` runs on pushes
+# to main and release tags: it pushes each platform by digest and runs that exact digest.
+# Only then does `publish` join the verified digests into one index and point the tags at it,
+# so what is tagged is what was checked. The sidecar's jobs are the same.
 on:
   push:
     branches: ["main"]
@@ -38,9 +42,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release/release.ts validate "$GITHUB_REF_NAME"
 
-  image:
-    name: Docker Image
-    runs-on: ubuntu-latest
+  image-build:
+    name: Build Image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
     steps:
@@ -62,27 +74,48 @@ jobs:
           context: .
           file: Dockerfile
           load: true
+          platforms: linux/${{ matrix.arch }}
           tags: memoria:verify
           build-args: MEMORIA_VERSION=${{ steps.version.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=memoria-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=memoria-${{ matrix.arch }}
       - name: Verify the image's reported version
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: node scripts/release/release.ts verify-image memoria:verify "$VERSION"
 
-  publish:
-    name: Publish Image
+  # The required check. A matrix job's name carries its platform, so this one keeps the name
+  # branch protection knows. It runs whatever happened above, as a skipped check would pass.
+  image:
+    name: Docker Image
+    needs: image-build
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every platform built and verified
+        env:
+          RESULT: ${{ needs.image-build.result }}
+        run: test "$RESULT" = success
+
+  publish-build:
+    name: Push Image (${{ matrix.arch }})
     # Compose runs both images at one version, so a failed sidecar image holds this one back too.
     needs: [gate, image, sidecar-image]
     # `gate` is skipped on main; anything else from it, or a failed image, stops here.
     if: ${{ !cancelled() && github.event_name == 'push' && needs.image.result == 'success' && needs.sidecar-image.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,6 +127,75 @@ jobs:
       - name: Resolve the version
         id: version
         run: echo "version=$(node scripts/release/release.ts describe)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # Labels only; `publish` chooses the tags.
+      - name: Image labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+      # An untagged push: nothing can pull this by name until it has been checked.
+      - name: Push by digest
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: MEMORIA_VERSION=${{ steps.version.outputs.version }}
+          provenance: false
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=memoria-${{ matrix.arch }}
+      - name: Verify the pushed digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/release/release.ts verify-image "$IMAGE@$DIGEST" "$VERSION"
+      # A matrix job's outputs overwrite one another, so each platform's digest goes in a file.
+      - name: Record the verified digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: mkdir -p "$RUNNER_TEMP/digests" && printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digests/$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-memoria-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish Image
+    needs: publish-build
+    # Without its own if, the implicit success() also checks the gate, which is skipped on a push to main.
+    if: ${{ !cancelled() && needs.publish-build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.tag.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-memoria-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -114,31 +216,18 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
-          labels: |
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
-      # An untagged push: nothing can pull this by name until it has been checked.
-      - name: Push by digest
-        id: push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: Dockerfile
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: MEMORIA_VERSION=${{ steps.version.outputs.version }}
-          provenance: false
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha
-      - name: Verify the pushed digest
+      - name: Point the tags at an index of the verified digests
+        id: tag
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: node scripts/release/release.ts verify-image "$IMAGE@$DIGEST" "$VERSION"
-      - name: Point the tags at the verified digest
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGESTS: ${{ runner.temp }}/digests
           TAGS: ${{ steps.meta.outputs.tags }}
-        # TAGS is one tag per line; word splitting is what separates them.
-        run: node scripts/release/release.ts tag-image "$IMAGE@$DIGEST" $TAGS
+        # TAGS is one tag per line. The last line printed names the index every tag was
+        # confirmed to resolve to, which attestation needs.
+        shell: bash
+        run: |
+          mapfile -t tags < <(grep . <<< "$TAGS")
+          node scripts/release/release.ts tag-image "$IMAGE@$(cat "$DIGESTS/amd64")" "$IMAGE@$(cat "$DIGESTS/arm64")" "${tags[@]}" | tee "$RUNNER_TEMP/tagged"
+          echo "digest=$(tail -n 1 "$RUNNER_TEMP/tagged" | sed 's/.* -> //')" >> "$GITHUB_OUTPUT"
 
   attest:
     name: Attest Image Provenance
@@ -155,9 +244,17 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ needs.publish.outputs.digest }}
 
-  sidecar-image:
-    name: Sidecar Image
-    runs-on: ubuntu-latest
+  sidecar-image-build:
+    name: Build Sidecar Image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
     steps:
@@ -178,25 +275,44 @@ jobs:
           context: sidecar
           file: sidecar/Dockerfile
           load: true
+          platforms: linux/${{ matrix.arch }}
           tags: memoria-qmd:verify
           build-args: MEMORIA_VERSION=${{ steps.version.outputs.version }}
-          cache-from: type=gha,scope=sidecar
-          cache-to: type=gha,mode=max,scope=sidecar
+          cache-from: type=gha,scope=sidecar-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=sidecar-${{ matrix.arch }}
       - name: Verify the image
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: node scripts/release/release.ts verify-sidecar-image memoria-qmd:verify "$VERSION"
 
-  sidecar-publish:
-    name: Publish Sidecar Image
+  sidecar-image:
+    name: Sidecar Image
+    needs: sidecar-image-build
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every platform built and verified
+        env:
+          RESULT: ${{ needs.sidecar-image-build.result }}
+        run: test "$RESULT" = success
+
+  sidecar-publish-build:
+    name: Push Sidecar Image (${{ matrix.arch }})
     needs: [gate, image, sidecar-image]
     if: ${{ !cancelled() && github.event_name == 'push' && needs.image.result == 'success' && needs.sidecar-image.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -208,6 +324,72 @@ jobs:
       - name: Resolve the version
         id: version
         run: echo "version=$(node scripts/release/release.ts describe)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Image labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.SIDECAR_IMAGE }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+      - name: Push by digest
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: sidecar
+          file: sidecar/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: MEMORIA_VERSION=${{ steps.version.outputs.version }}
+          provenance: false
+          outputs: type=image,name=${{ env.SIDECAR_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=sidecar-${{ matrix.arch }}
+      - name: Verify the pushed digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/release/release.ts verify-sidecar-image "$SIDECAR_IMAGE@$DIGEST" "$VERSION"
+      - name: Record the verified digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: mkdir -p "$RUNNER_TEMP/digests" && printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digests/$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-sidecar-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  sidecar-publish:
+    name: Publish Sidecar Image
+    needs: sidecar-publish-build
+    # Without its own if, the implicit success() also checks the gate, which is skipped on a push to main.
+    if: ${{ !cancelled() && needs.sidecar-publish-build.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.tag.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-sidecar-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -227,29 +409,18 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
-          labels: |
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
-      - name: Push by digest
-        id: push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: sidecar
-          file: sidecar/Dockerfile
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: MEMORIA_VERSION=${{ steps.version.outputs.version }}
-          provenance: false
-          outputs: type=image,name=${{ env.SIDECAR_IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=sidecar
-      - name: Verify the pushed digest
+      - name: Point the tags at an index of the verified digests
+        id: tag
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: node scripts/release/release.ts verify-sidecar-image "$SIDECAR_IMAGE@$DIGEST" "$VERSION"
-      - name: Point the tags at the verified digest
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGESTS: ${{ runner.temp }}/digests
           TAGS: ${{ steps.meta.outputs.tags }}
-        run: node scripts/release/release.ts tag-image "$SIDECAR_IMAGE@$DIGEST" $TAGS
+        # TAGS is one tag per line. The last line printed names the index every tag was
+        # confirmed to resolve to, which attestation needs.
+        shell: bash
+        run: |
+          mapfile -t tags < <(grep . <<< "$TAGS")
+          node scripts/release/release.ts tag-image "$SIDECAR_IMAGE@$(cat "$DIGESTS/amd64")" "$SIDECAR_IMAGE@$(cat "$DIGESTS/arm64")" "${tags[@]}" | tee "$RUNNER_TEMP/tagged"
+          echo "digest=$(tail -n 1 "$RUNNER_TEMP/tagged" | sed 's/.* -> //')" >> "$GITHUB_OUTPUT"
 
   sidecar-attest:
     name: Attest Sidecar Image Provenance

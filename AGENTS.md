@@ -88,7 +88,7 @@ The sidecar's `npm test` and `npm run typecheck` also cover `worker/` and `scrip
 docker build -t memoria-api:local .                       # the image CI publishes to ghcr.io/mggarofalo/memoria
 ```
 
-Eight gates are required status checks on `main`: `Build & Test`, `Code Formatting`, `CLI Build & Test`, `CLI Lint`, `Sidecar Build & Test`, `Worker Build & Test`, `Docker Image` and `Sidecar Image`. `Sidecar Build & Test` and `Worker Build & Test` run the Node commands above, and `Docker Image` (`.github/workflows/docker.yml`) builds and verifies the image on every event, and a separate `Publish Image` job publishes it on pushes to `main` and release tags.
+Eight gates are required status checks on `main`: `Build & Test`, `Code Formatting`, `CLI Build & Test`, `CLI Lint`, `Sidecar Build & Test`, `Worker Build & Test`, `Docker Image` and `Sidecar Image`. `Sidecar Build & Test` and `Worker Build & Test` run the Node commands above, and `Docker Image` (`.github/workflows/docker.yml`) passes when the image has been built and verified for both `linux/amd64` and `linux/arm64` on every event, and separate `Push Image` and `Publish Image` jobs publish it on pushes to `main` and release tags. `Sidecar Image` does the same for the sidecar.
 
 ### Releases
 

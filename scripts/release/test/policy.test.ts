@@ -156,38 +156,72 @@ test("the image workflow's jobs hold only what each needs, and only publish can 
     return (block?.[1] ?? "").trim().split(/\n\s*/);
   };
   assert.deepEqual(permissions("gate"), ["contents: read", "checks: read"]);
-  assert.deepEqual(permissions("image"), ["contents: read"]);
-  assert.deepEqual(permissions("publish"), ["contents: read", "packages: write"]);
+  for (const name of ["image-build", "sidecar-image-build"]) assert.deepEqual(permissions(name), ["contents: read"], name);
+  for (const name of ["image", "sidecar-image"]) assert.match(job(docker, name), /permissions: \{\}/, name);
+  for (const name of ["publish-build", "publish", "sidecar-publish-build", "sidecar-publish"]) assert.deepEqual(permissions(name), ["contents: read", "packages: write"], name);
   assert.deepEqual(permissions("attest"), ["contents: read", "id-token: write", "attestations: write"]);
+  assert.deepEqual(permissions("sidecar-attest"), ["contents: read", "id-token: write", "attestations: write"]);
   assert.equal(docker.match(/persist-credentials: false/g)?.length, docker.match(/actions\/checkout@/g)?.length);
 
-  const publish = job(docker, "publish");
-  assert.match(publish, /github\.event_name == 'push'/);
-  assert.match(publish, /needs: \[gate, image, sidecar-image\]/);
-  assert.doesNotMatch(job(docker, "image"), /push: true|push=true|login-action/);
-  assert.doesNotMatch(job(docker, "sidecar-image"), /push: true|push=true|login-action/);
-  assert.deepEqual(permissions("sidecar-publish"), ["contents: read", "packages: write"]);
-  assert.deepEqual(permissions("sidecar-attest"), ["contents: read", "id-token: write", "attestations: write"]);
+  for (const name of ["publish-build", "sidecar-publish-build"]) {
+    assert.match(job(docker, name), /github\.event_name == 'push'/, name);
+    assert.match(job(docker, name), /needs: \[gate, image, sidecar-image\]/, name);
+  }
+  assert.match(job(docker, "publish"), /needs: publish-build\n/);
+  assert.match(job(docker, "sidecar-publish"), /needs: sidecar-publish-build\n/);
+  // The gate is skipped on a push to main, and the implicit success() skips every job
+  // downstream of a skipped one, so each publish job must name its own condition.
+  for (const [name, build] of [["publish", "publish-build"], ["sidecar-publish", "sidecar-publish-build"]] as const) {
+    assert.ok(job(docker, name).includes(`if: \${{ !cancelled() && needs.${build}.result == 'success' }}`), name);
+  }
+  for (const name of ["image-build", "image", "sidecar-image-build", "sidecar-image"]) assert.doesNotMatch(job(docker, name), /push: true|push=true|login-action/, name);
 });
 
-test("what is published is the digest that was verified, and tags are applied only after", () => {
-  const publish = job(read(".github/workflows/docker.yml"), "publish");
-  assert.match(publish, /push-by-digest=true/);
-  assert.doesNotMatch(publish, /^\s+tags: \$\{\{/m, "the push itself applies no tag");
-  const push = publish.indexOf("name: Push by digest");
-  const verify = publish.indexOf('verify-image "$IMAGE@$DIGEST"');
-  const tag = publish.indexOf('tag-image "$IMAGE@$DIGEST"');
-  assert.ok(push !== -1 && push < verify && verify < tag);
+test("both images are built and verified on every platform, natively, and the required checks see every platform", () => {
+  const docker = read(".github/workflows/docker.yml");
+  for (const name of ["image-build", "publish-build", "sidecar-image-build", "sidecar-publish-build"]) {
+    const body = job(docker, name);
+    assert.match(body, /- arch: amd64\n {12}runner: ubuntu-latest\n/, name);
+    assert.match(body, /- arch: arm64\n {12}runner: ubuntu-24\.04-arm\n/, name);
+    assert.match(body, /runs-on: \$\{\{ matrix\.runner \}\}/, name);
+    assert.match(body, /platforms: linux\/\$\{\{ matrix\.arch \}\}/, name);
+    assert.match(body, /scope=[a-z]+-\$\{\{ matrix\.arch \}\}/, `${name}: one cache per platform`);
+  }
+  assert.doesNotMatch(docker, /setup-qemu-action/, "an emulated build is never run before it ships");
+  for (const [check, build] of [["image", "image-build"], ["sidecar-image", "sidecar-image-build"]] as const) {
+    const body = job(docker, check);
+    assert.ok(body.includes(`needs: ${build}\n`), check);
+    assert.match(body, /if: \$\{\{ always\(\) \}\}/, `${check} must not be skipped, as a skipped required check passes`);
+    assert.ok(body.includes(`RESULT: \${{ needs.${build}.result }}`), check);
+    assert.match(body, /test "\$RESULT" = success/);
+  }
+});
 
-  const sidecar = job(read(".github/workflows/docker.yml"), "sidecar-publish");
-  assert.match(sidecar, /push-by-digest=true/);
-  const sidecarVerify = sidecar.indexOf('verify-sidecar-image "$SIDECAR_IMAGE@$DIGEST"');
-  const sidecarTag = sidecar.indexOf('tag-image "$SIDECAR_IMAGE@$DIGEST"');
-  assert.ok(sidecar.indexOf("name: Push by digest") < sidecarVerify && sidecarVerify < sidecarTag && sidecarVerify !== -1);
+test("what is published is the digests that were verified, and tags are applied only after", () => {
+  const docker = read(".github/workflows/docker.yml");
+  for (const [build, publish, image, verify] of [
+    ["publish-build", "publish", "IMAGE", "verify-image"],
+    ["sidecar-publish-build", "sidecar-publish", "SIDECAR_IMAGE", "verify-sidecar-image"],
+  ] as const) {
+    const pushed = job(docker, build);
+    assert.match(pushed, /push-by-digest=true/, build);
+    assert.doesNotMatch(pushed, /^\s+tags: \$\{\{/m, "the push itself applies no tag");
+    assert.doesNotMatch(pushed, /tag-image/, build);
+    const push = pushed.indexOf("name: Push by digest");
+    const verified = pushed.indexOf(`${verify} "$${image}@$DIGEST"`);
+    const recorded = pushed.indexOf("name: Record the verified digest");
+    assert.ok(push !== -1 && push < verified && verified < recorded, build);
 
-  const attest = job(read(".github/workflows/docker.yml"), "attest");
+    const tagged = job(docker, publish);
+    assert.doesNotMatch(tagged, /build-push-action/, `${publish} tags what was verified and builds nothing`);
+    assert.ok(tagged.includes(`tag-image "$${image}@$(cat "$DIGESTS/amd64")" "$${image}@$(cat "$DIGESTS/arm64")"`), publish);
+    assert.match(tagged, /digest: \$\{\{ steps\.tag\.outputs\.digest \}\}/, publish);
+  }
+
+  const attest = job(docker, "attest");
   assert.match(attest, /subject-digest: \$\{\{ needs\.publish\.outputs\.digest \}\}/);
   assert.match(attest, /github\.ref_type == 'tag'/);
+  assert.match(job(docker, "sidecar-attest"), /subject-digest: \$\{\{ needs\.sidecar-publish\.outputs\.digest \}\}/);
 });
 
 test("latest moves only on release tags, edge only on main, and compose names a version", () => {
