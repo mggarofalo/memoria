@@ -126,6 +126,8 @@ else
 fi
 
 # Umask 63 is 077 in decimal. It applies to the worker and to the log files launchd opens for it.
+# ProcessType Standard, not Background: Background throttles CPU and I/O, and
+# reranking sits on the interactive search path.
 install_private "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -151,7 +153,7 @@ ${token_entry}
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>5</integer>
   <key>ExitTimeOut</key><integer>15</integer>
-  <key>ProcessType</key><string>Background</string>
+  <key>ProcessType</key><string>Standard</string>
   <key>Umask</key><integer>63</integer>
   <key>StandardOutPath</key><string>$(xml "${log_dir}/memoria-worker.out.log")</string>
   <key>StandardErrorPath</key><string>$(xml "${log_dir}/memoria-worker.err.log")</string>

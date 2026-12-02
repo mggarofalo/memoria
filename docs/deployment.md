@@ -82,8 +82,9 @@ Windows 10 Creators Update or newer, according to nssm.cc, which recommends
 
 **macOS.** `worker/scripts/install-launchd.sh` writes the token to a mode 600 file
 in a mode 700 directory, and the plist (also mode 600) holds the path. The agent
-runs as you, so there is no privilege boundary to design around. launchd does not
-rotate logs.
+runs as you, so there is no privilege boundary to design around. Its `ProcessType`
+is `Standard`, because `Background` throttles CPU and I/O and reranking is on the
+interactive search path. launchd does not rotate logs.
 
 ### Confirmed on a real install
 
