@@ -2,13 +2,13 @@
 
 Runs on a GPU machine and serves QMD's three models to the Memoria sidecar. It launches one `llama-server` per model, restarts them if they crash or hang, and puts a small authenticated HTTP API in front of them.
 
-This has run on a Windows desktop with an RTX 5080 and llama.cpp b12110 and b12360. [`docs/workers.md`](../docs/workers.md) has the measurements, the reranker decision, and what has not been verified. Start with the smoke script below.
+This has run on a Windows desktop with an RTX 5080 and llama.cpp b12110 and b12360, and on a Mac mini with an M4 Pro on Metal under launchd. [`docs/workers.md`](../docs/workers.md) has the measurements, the reranker decision, and what has not been verified. Start with the smoke script below.
 
 ## Requirements
 
 - Node 26.13 or newer. The worker has no runtime npm dependencies and runs from source, so there is no install or build step.
 - `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp), built for your GPU: CUDA on the desktop, Metal on a Mac.
-- The three GGUF models: Qwen3-Embedding-0.6B, Qwen3-Reranker-4B and QMD's expansion model, in `MEMORIA_WORKER_MODEL_DIR`, QMD's cache (`~/.cache/qmd/models`) or at paths you set. [`docs/workers.md`](../docs/workers.md#the-models) says which files and how to fetch them. They take about 9.6 GB of VRAM together.
+- The three GGUF models: Qwen3-Embedding-0.6B, Qwen3-Reranker-0.6B and QMD's expansion model, in `MEMORIA_WORKER_MODEL_DIR`, QMD's cache (`~/.cache/qmd/models`) or at paths you set. [`docs/workers.md`](../docs/workers.md#the-models) says which files and how to fetch them. They hold about 4.9 GB together on a Mac. With the 4B reranker instead, they took about 9.6 GB of VRAM on an RTX 5080.
 
 ## Run it
 
@@ -31,7 +31,7 @@ From the sidecar, `MEMORIA_QMD_WORKER_URL=... npm run test:live` runs further sa
 
 ### As a service
 
-The scripts have not been run on a real install.
+NSSM has run on the Windows desktop, and launchd on a Mac mini; [`docs/workers.md`](../docs/workers.md#what-has-and-has-not-been-verified) says what was checked.
 
 **Windows desktop (NSSM).** The service restarts on failure and takes its `llama-server` children down with it. `-WhatIf` prints the plan, needs no elevation and changes nothing. The real run needs an elevated PowerShell.
 
