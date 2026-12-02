@@ -24,7 +24,11 @@ export interface Selection {
   filters: SearchFilters | undefined;
 }
 
-/** The active documents selected, newest first by their frontmatter date, then by path. */
+/**
+ * The active documents selected, newest first by their frontmatter date, then by path. A file
+ * that two collections index (one root inside another, or two over one root) is searched once,
+ * as the first of its documents in that order.
+ */
 export async function selectTargets(backend: QmdBackend, metadata: MetadataIndex, selection: Selection): Promise<GrepTarget[]> {
   const roots = new Map((await backend.listCollections()).map((c) => [c.name, c.pwd]));
   const targets: Array<GrepTarget & { instant: number }> = [];
@@ -37,7 +41,8 @@ export async function selectTargets(backend: QmdBackend, metadata: MetadataIndex
     targets.push({ ref, file, diskPath, instant: instantOf(metadata, file) });
   }
   targets.sort((a, b) => b.instant - a.instant || (a.file < b.file ? 1 : a.file > b.file ? -1 : 0));
-  return targets.map(({ ref, file, diskPath }) => ({ ref, file, diskPath }));
+  const seen = new Set<string>();
+  return targets.filter((t) => !seen.has(t.diskPath) && seen.add(t.diskPath)).map(({ ref, file, diskPath }) => ({ ref, file, diskPath }));
 }
 
 function selected(ref: DocumentRef, file: string, metadata: MetadataIndex, selection: Selection): boolean {

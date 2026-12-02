@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { buildApp, type App } from "../src/app.ts";
 import type { SidecarConfig } from "../src/config.ts";
-import { batches, sha256File } from "../src/grep.ts";
+import { batches, GREP_HASH_BYTES, runGrep, sha256File } from "../src/grep.ts";
 import { insideRoot, selectTargets, type GrepTarget } from "../src/grep-select.ts";
 import { MetadataIndex } from "../src/metadata.ts";
 import type { Ripgrep, RipgrepStatus } from "../src/ripgrep.ts";
@@ -189,6 +189,20 @@ test("a pattern rg cannot use is a 400 that names the problem and no path", { sk
   await app.close();
 });
 
+test("a file two collections share comes back once; a bad pattern is a 400 even when nothing is selected", { skip: skipWithoutRg }, async () => {
+  const { dir, collections, docs } = await writeCorpus([{ collection: "a", path: "x.md", body: "ECONNRESET: once\n" }]);
+  const backend = new FakeBackend({ collections: [...collections, { name: "b", root: path.join(dir, "a") }], docs: [...docs, { ...docs[0]!, collection: "b" }] });
+  const app = await buildApp({ backend, config: testConfig(), grep: { rg: realRg, status: AVAILABLE } });
+  const grep = async (body: Record<string, unknown>) => app.inject({ method: "POST", url: "/grep", headers: authHeaders, payload: body });
+  const shared = (await grep({ pattern: "ECONNRESET", allCollections: true })).json();
+  assert.deepEqual(shared.matches.map((m: { file: string }) => m.file), ["b/x.md"]);
+  assert.equal(shared.documentsSearched, 1);
+  const none = await grep({ pattern: "(a", collections: ["a"], filters: { since: "2099-01-01" } });
+  assert.equal(none.statusCode, 400);
+  assert.equal(none.json().error, "invalid_pattern");
+  await app.close();
+});
+
 test("context, files only, and the per-document cap", { skip: skipWithoutRg }, async () => {
   const body = session("2026-11-01", "Memoria", ["one", "hit 1", "two", "three", "four", "hit 2", "five"].join("\n"));
   const { app, grep } = await grepApp({ files: [{ collection: "c", path: "a.md", body }] });
@@ -279,14 +293,35 @@ function scriptedRg(script: { stdout?: (args: readonly string[]) => string; exit
 
 const firstPathMatch = (args: readonly string[]): string => `${args[args.indexOf("--") + 1]}\x001:needle\n`;
 
-test("at the deadline rg is stopped, and what it found comes back as a timeout", async () => {
+test("at the deadline rg is stopped, and what it found comes back as a timeout, unchecked and so stale", async () => {
   const rg = scriptedRg({ stdout: firstPathMatch, hang: true });
   const { app, grep } = await grepApp({ files: [{ collection: "c", path: "a.md", body: "needle\n" }], rg, config: { grepDeadlineMs: 100 } });
   const res = await grep({ pattern: "needle", allCollections: true });
   assert.equal(res.status, 200);
   assert.equal(res.json.truncatedReason, "timeout");
-  assert.deepEqual(res.json.matches.map((m: { file: string; stale: boolean }) => [m.file, m.stale]), [["c/a.md", false]]);
+  assert.deepEqual(res.json.matches.map((m: { file: string; stale: boolean }) => [m.file, m.stale]), [["c/a.md", true]], "the deadline covers the stale check too");
   await app.close();
+});
+
+const runLimits = { deadlineMs: 10_000, maxResponseBytes: 1_048_576, maxFileBytes: 1_048_576, batchPaths: 1000, batchBytes: 512_000, hashBytes: GREP_HASH_BYTES };
+const runQuery = { pattern: "needle", fixed: true, ignoreCase: false, word: false, context: 0, filesOnly: false, maxMatches: 100, maxPerDocument: 10 };
+
+test("a caller that left while the grep was queued never starts rg", async () => {
+  const { dir } = await writeCorpus([{ collection: "c", path: "a.md", body: "needle\n" }]);
+  const rg = scriptedRg({ stdout: firstPathMatch });
+  const left = new AbortController();
+  left.abort();
+  const result = await runGrep(rg, [{ ...target("a.md"), diskPath: path.join(dir, "c", "a.md") }], runQuery, runLimits, left.signal);
+  assert.equal(rg.runs, 0);
+  assert.deepEqual(result.matches, []);
+});
+
+test("with nothing to read, rg still judges the pattern, once", async () => {
+  const rg = scriptedRg({ exitCode: 2, stderr: "regex parse error:\n    (a\n    ^\nerror: unclosed group" });
+  await assert.rejects(runGrep(rg, [], runQuery, runLimits, new AbortController().signal), (err: { statusCode: number; code: string }) => err.statusCode === 400 && err.code === "invalid_pattern");
+  const fine = scriptedRg({ exitCode: 1 });
+  assert.equal((await runGrep(fine, [], runQuery, runLimits, new AbortController().signal)).documentsSearched, 0);
+  assert.equal(fine.runs, 1);
 });
 
 test("rg that dies on its own is a 500, and its other errors are not the caller's", async () => {
@@ -364,4 +399,31 @@ test("a file's hash is QMD's, and one that cannot be read has none", async () =>
   const { dir } = await writeCorpus([{ collection: "c", path: "a.md", body: "héllo\n" }]);
   assert.equal(await sha256File(path.join(dir, "c", "a.md")), sha256("héllo\n"));
   assert.equal(await sha256File(path.join(dir, "c", "missing.md")), null);
+  const gone = new AbortController();
+  gone.abort();
+  assert.equal(await sha256File(path.join(dir, "c", "a.md"), gone.signal), null, "a fired signal stops it");
+});
+
+test("a file that is not UTF-8 hashes as QMD reads it, with U+FFFD for the bad bytes", async () => {
+  const { dir } = await writeCorpus([]);
+  const file = path.join(dir, "latin1.md");
+  // Latin-1 é, a lone continuation byte, and a four-byte character, past the stream's first chunk.
+  const bytes = Buffer.concat([Buffer.from("caf"), Buffer.from([0xe9, 0x80]), Buffer.alloc(70_000, 0x61), Buffer.from("😀\n")]);
+  writeFileSync(file, bytes);
+  assert.equal(await sha256File(file), sha256(bytes.toString("utf8")));
+});
+
+test("a file two collections index is searched once, as the first of its documents", async () => {
+  const root = path.resolve("/corpus/shared");
+  const backend = new FakeBackend({
+    collections: [{ name: "a", root }, { name: "b", root }, { name: "nested", root: path.join(root, "sub") }],
+    docs: [
+      { collection: "a", path: "x.md", body: "x" },
+      { collection: "b", path: "x.md", body: "x" },
+      { collection: "a", path: "sub/y.md", body: "y" },
+      { collection: "nested", path: "y.md", body: "y" },
+    ],
+  });
+  const targets = await selectTargets(backend, new MetadataIndex(backend), { collections: ["a", "b", "nested"], globs: [], filters: undefined });
+  assert.deepEqual(targets.map((t) => t.file), ["nested/y.md", "b/x.md"]);
 });

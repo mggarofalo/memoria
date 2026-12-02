@@ -4,7 +4,7 @@ import { stat } from "node:fs/promises";
 import { HttpError } from "./errors.ts";
 import { OutputCollector, type RawMatch } from "./grep-output.ts";
 import type { GrepTarget } from "./grep-select.ts";
-import { patternProblem, rgArgs, type Ripgrep, type RgSearch } from "./ripgrep.ts";
+import { patternProblem, rgArgs, type Ripgrep, type RgOutcome, type RgSearch } from "./ripgrep.ts";
 
 /**
  * One grep over files the index selected: `rg` runs over them in batches, newest first, and
@@ -80,29 +80,35 @@ export async function runGrep(rg: Ripgrep, targets: readonly GrepTarget[], query
     run.abort();
   }, limits.deadlineMs);
   const leave = (): void => run.abort();
-  gone.addEventListener("abort", leave, { once: true });
-  const collector = new OutputCollector({ maxMatches: query.maxMatches, maxBytes: limits.maxResponseBytes, context: searchFor(query, limits).context });
+  // A caller that left while the grep waited at the gate has already fired the signal.
+  if (gone.aborted) run.abort();
+  else gone.addEventListener("abort", leave, { once: true });
+  const search = searchFor(query, limits);
+  const collector = new OutputCollector({ maxMatches: query.maxMatches, maxBytes: limits.maxResponseBytes, context: search.context });
   const progress: Progress = { searched: 0, skipped: 0, sizes: new Map() };
   try {
     for (const batch of batches(targets, limits.batchPaths, limits.batchBytes)) {
       if (collector.stopReason !== null || run.signal.aborted) break;
-      await searchBatch(rg, batch, searchFor(query, limits), collector, progress, run.signal);
+      await searchBatch(rg, batch, search, collector, progress, run.signal);
     }
+    // With no file to read, rg still judges the pattern, so a bad one is a 400 whatever was selected.
+    if (progress.searched === 0 && !run.signal.aborted) checkOutcome(await rg.run(rgArgs(search, ["-"]), () => true, run.signal));
+    const reason = collector.stopReason ?? (timedOut ? "timeout" : null);
+    // The deadline covers the stale check too: files it leaves unhashed come back stale.
+    const matches = await resolveMatches(collector.matches, targets, progress.sizes, limits.hashBytes, run.signal);
+    return {
+      matches,
+      documentsSearched: progress.searched,
+      documentsMatched: new Set(matches.map((m) => m.file)).size,
+      documentsSkipped: progress.skipped,
+      truncated: reason !== null,
+      truncatedReason: reason,
+      tookMs: Date.now() - started,
+    };
   } finally {
     clearTimeout(timer);
     gone.removeEventListener("abort", leave);
   }
-  const reason = collector.stopReason ?? (timedOut ? "timeout" : null);
-  const matches = await resolveMatches(collector.matches, targets, progress.sizes, limits.hashBytes);
-  return {
-    matches,
-    documentsSearched: progress.searched,
-    documentsMatched: new Set(matches.map((m) => m.file)).size,
-    documentsSkipped: progress.skipped,
-    truncated: reason !== null,
-    truncatedReason: reason,
-    tookMs: Date.now() - started,
-  };
 }
 
 function searchFor(query: GrepQuery, limits: GrepLimits): RgSearch {
@@ -143,6 +149,11 @@ async function searchBatch(rg: Ripgrep, batch: readonly GrepTarget[], search: Rg
   collector.reset();
   const outcome = await rg.run(rgArgs(search, kept.map((t) => t.diskPath)), (chunk) => collector.push(chunk), signal);
   if (!outcome.stopped) collector.finish();
+  checkOutcome(outcome);
+}
+
+/** A pattern rg refused is the caller's 400; an rg that died on its own is a 500. Errors about single files are neither. */
+function checkOutcome(outcome: RgOutcome): void {
   const problem = outcome.exitCode === 2 ? patternProblem(outcome.stderr) : null;
   if (problem) throw new HttpError(400, problem.code, problem.message);
   if (outcome.exitCode === null && !outcome.stopped) throw new HttpError(500, "grep_failed", "rg did not finish. See the sidecar's logs.");
@@ -170,9 +181,9 @@ async function withinSize(batch: readonly GrepTarget[], maxFileBytes: number, pr
  * differ, and a line number from the file may not match. Each matched file is hashed once
  * and compared with the index, as QMD hashes the whole file.
  */
-async function resolveMatches(raw: readonly RawMatch[], targets: readonly GrepTarget[], sizes: ReadonlyMap<string, number>, hashBytes: number): Promise<GrepMatch[]> {
+async function resolveMatches(raw: readonly RawMatch[], targets: readonly GrepTarget[], sizes: ReadonlyMap<string, number>, hashBytes: number, signal: AbortSignal): Promise<GrepMatch[]> {
   const byPath = new Map(targets.map((t) => [t.diskPath, t]));
-  const fresh = await freshFiles(new Set(raw.map((m) => m.path)), byPath, sizes, hashBytes);
+  const fresh = await freshFiles(new Set(raw.map((m) => m.path)), byPath, sizes, hashBytes, signal);
   const matches: GrepMatch[] = [];
   for (const m of raw) {
     const target = byPath.get(m.path);
@@ -183,24 +194,29 @@ async function resolveMatches(raw: readonly RawMatch[], targets: readonly GrepTa
   return matches;
 }
 
-async function freshFiles(paths: ReadonlySet<string>, byPath: ReadonlyMap<string, GrepTarget>, sizes: ReadonlyMap<string, number>, hashBytes: number): Promise<Set<string>> {
+async function freshFiles(paths: ReadonlySet<string>, byPath: ReadonlyMap<string, GrepTarget>, sizes: ReadonlyMap<string, number>, hashBytes: number, signal: AbortSignal): Promise<Set<string>> {
   const fresh = new Set<string>();
   let budget = hashBytes;
   for (const diskPath of paths) {
+    if (signal.aborted) break;
     const target = byPath.get(diskPath);
     const size = sizes.get(diskPath) ?? Number.POSITIVE_INFINITY;
     if (!target || size > budget) continue;
     budget -= size;
-    if ((await sha256File(diskPath)) === target.ref.hash) fresh.add(diskPath);
+    if ((await sha256File(diskPath, signal)) === target.ref.hash) fresh.add(diskPath);
   }
   return fresh;
 }
 
-/** The file's SHA-256, as QMD hashes it, or null when it cannot be read. */
-export async function sha256File(file: string): Promise<string | null> {
+/**
+ * The file's SHA-256 as QMD hashes it, or null when it cannot be read or the signal fires.
+ * QMD hashes the file read as UTF-8 text, so bytes that are not UTF-8 count as U+FFFD; the
+ * stream decodes the same way, holding back a character split between chunks.
+ */
+export async function sha256File(file: string, signal?: AbortSignal): Promise<string | null> {
   const hash = createHash("sha256");
   try {
-    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+    for await (const chunk of createReadStream(file, { encoding: "utf8", signal })) hash.update(chunk as string);
   } catch {
     return null;
   }
