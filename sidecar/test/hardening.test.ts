@@ -186,9 +186,9 @@ test("the cap has a sensible default and can be set", () => {
 
 // --- server limits ------------------------------------------------------------------------------------
 
-async function listening(over: Parameters<typeof testConfig>[0]): Promise<{ app: App; port: number }> {
+async function listening(over: Parameters<typeof testConfig>[0], host = "127.0.0.1"): Promise<{ app: App; port: number }> {
   const app = await buildApp({ backend: new FakeBackend({ collections: [], docs: [] }), config: testConfig(over), logger: false });
-  await app.listen({ host: "127.0.0.1", port: await freePort() });
+  await app.listen({ host, port: await freePort() });
   return { app, port: (app.server.address() as { port: number }).port };
 }
 
@@ -548,26 +548,35 @@ test("17 MiB of blank lines chunks without overflowing, and within the cap nothi
 
 // --- connections per source --------------------------------------------------------------------------
 
+/**
+ * A connection from one loopback address. The second source is ::1, not 127.0.0.2: macOS
+ * puts only 127.0.0.1 on lo0, so binding 127.0.0.2 there fails. A failure to connect
+ * rejects; once connected, the server dropping the socket is expected and ignored.
+ */
 function from(port: number, localAddress: string, send = "GET /health HTTP/1.1\r\nHost: localhost\r\nX-Slow: "): Promise<Socket> {
-  return new Promise((resolve) => {
-    const socket = connect({ port, host: "127.0.0.1", localAddress }, () => {
+  return new Promise((resolve, reject) => {
+    const host = localAddress.includes(":") ? "::1" : "127.0.0.1";
+    let connected = false;
+    const socket = connect({ port, host, localAddress }, () => {
+      connected = true;
       socket.write(send);
       resolve(socket);
     });
-    socket.on("error", () => {});
+    socket.on("error", (err) => (connected ? undefined : reject(err)));
     socket.on("data", () => {});
   });
 }
 
 test("one source cannot hold the connections: past its share it is dropped, and others still get in", { timeout: 30_000 }, async () => {
-  const { app, port } = await listening({ maxConnections: 50, maxConnectionsPerSource: 8 });
+  // Dual-stack, so 127.0.0.1 and ::1 are two sources on every platform.
+  const { app, port } = await listening({ maxConnections: 50, maxConnectionsPerSource: 8 }, "::");
   const sockets: Socket[] = [];
   try {
     for (let i = 0; i < 100; i++) sockets.push(await from(port, "127.0.0.1"));
     const closed = await Promise.all(sockets.map((s) => closedOrNot(s, 2_000)));
     assert.equal(closed.filter((c) => !c).length, 8, "it keeps its share and no more");
     // 100 tries would have used up the total of 50. Another address is untouched.
-    const other = await from(port, "127.0.0.2", "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    const other = await from(port, "::1", "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
     sockets.push(other);
     const reply = await new Promise<string>((resolve) => {
       let text = "";
