@@ -171,7 +171,7 @@ test("the image workflow's jobs hold only what each needs, and only publish can 
   assert.match(job(docker, "sidecar-publish"), /needs: sidecar-publish-build\n/);
   // The gate is skipped on a push to main, and the implicit success() skips every job
   // downstream of a skipped one, so each publish job must name its own condition.
-  for (const [name, build] of [["publish", "publish-build"], ["sidecar-publish", "sidecar-publish-build"]]) {
+  for (const [name, build] of [["publish", "publish-build"], ["sidecar-publish", "sidecar-publish-build"]] as const) {
     assert.ok(job(docker, name).includes(`if: \${{ !cancelled() && needs.${build}.result == 'success' }}`), name);
   }
   for (const name of ["image-build", "image", "sidecar-image-build", "sidecar-image"]) assert.doesNotMatch(job(docker, name), /push: true|push=true|login-action/, name);
