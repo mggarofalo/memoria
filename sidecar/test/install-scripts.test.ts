@@ -189,3 +189,85 @@ test("launchd: token rules, and removing the token removes its file", { skip: ne
   await assert.rejects(stat(f.tokenFile), /ENOENT/);
   assert.doesNotMatch(await readFile(f.plist, "utf8"), /MEMORIA_WORKER_TOKEN_FILE/);
 });
+
+// --- deploy/macos ------------------------------------------------------------------
+
+const colimaDaemon = at("deploy", "macos", "install-colima-daemon.sh");
+
+async function colimaDryRun(extra: string[] = []) {
+  const root = await tempDir("memoria-colima-");
+  const colima = path.join(root, "colima");
+  await writeFile(colima, "#!/bin/sh\n", { mode: 0o755 });
+  const run = spawnSync("bash", [colimaDaemon, "--dry-run", "--root", root, "--colima", colima, "--home", "/Users/alice", ...extra], { encoding: "utf8" });
+  return { run, colima, plist: path.join(root, "Library", "LaunchDaemons", "com.memoria.colima.plist") };
+}
+
+test("colima daemon: runs the memoria profile in the foreground, as the user, at boot", { skip: needsPosixBash }, async () => {
+  const { run, colima, plist } = await colimaDryRun(["--user", "alice"]);
+  assert.equal(run.status, 0, run.stderr);
+  const text = await readFile(plist, "utf8");
+  assert.match(text, /<key>UserName<\/key><string>alice<\/string>/);
+  const args = [...text.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1]);
+  const start = args.indexOf(colima);
+  assert.deepEqual(args.slice(start, start + 14), [colima, "start", "memoria", "--foreground", "--vm-type", "vz", "--mount-type", "virtiofs", "--cpus", "4", "--memory", "8", "--disk", "100"]);
+  assert.match(text, /<key>HOME<\/key><string>\/Users\/alice<\/string>/);
+  assert.match(text, /<key>RunAtLoad<\/key><true\/>/);
+  assert.match(text, /<key>KeepAlive<\/key><true\/>/);
+  // launchd refuses a daemon's plist that anyone but root can write.
+  assert.equal(await modeOf(plist), 0o644);
+});
+
+test("colima daemon: sizes and the profile are options", { skip: needsPosixBash }, async () => {
+  const { run, plist } = await colimaDryRun(["--user", "alice", "--profile", "memoria-test", "--cpus", "6", "--memory", "12", "--disk", "200"]);
+  assert.equal(run.status, 0, run.stderr);
+  const text = await readFile(plist, "utf8");
+  assert.match(text, /<string>start<\/string>\s*<string>memoria-test<\/string>/);
+  assert.match(text, /<string>--cpus<\/string><string>6<\/string>/);
+  assert.match(text, /<string>--memory<\/string><string>12<\/string>/);
+  assert.match(text, /<string>--disk<\/string><string>200<\/string>/);
+});
+
+test("colima daemon: refuses the default profile, root, no user, and a size that is not a number", { skip: needsPosixBash }, async () => {
+  const cases: [string[], RegExp][] = [
+    [["--user", "alice", "--profile", "default"], /default profile/],
+    [["--user", "alice", "--profile", "a b"], /profile name/],
+    [["--user", "root"], /not root/],
+    [[], /--user/],
+    [["--user", "alice", "--cpus", "0"], /whole numbers/],
+    [["--user", "alice", "--memory", "8g"], /whole numbers/],
+  ];
+  for (const [extra, message] of cases) {
+    const { run, plist } = await colimaDryRun(extra);
+    assert.notEqual(run.status, 0, extra.join(" "));
+    assert.match(run.stderr, message);
+    await assert.rejects(stat(plist), /ENOENT/);
+  }
+});
+
+const macBackup = at("deploy", "macos", "backup.sh");
+
+test("mac backup: snapshot, then backup, then forget, on the profile's socket and never an inherited one", { skip: needsPosixBash }, () => {
+  const run = spawnSync("bash", [macBackup, "--dry-run", "--check"], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: "/Users/alice", DOCKER_HOST: "unix:///Users/alice/.colima/default/docker.sock", MEMORIA_ENV_FILE: "/Users/alice/.config/memoria/env" },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^DOCKER_HOST=unix:\/\/\/Users\/alice\/\.colima\/memoria\/docker\.sock$/m);
+  const steps = run.stdout.split("\n").filter((l) => l.startsWith("+ "));
+  assert.equal(steps.length, 4);
+  for (const step of steps) {
+    assert.match(step, /-f \S+\/deploy\/compose\.yaml -f \S+\/deploy\/backup\.yaml -f \S+\/deploy\/macos\/backup-sftp\.yaml --env-file \/Users\/alice\/\.config\/memoria\/env /);
+  }
+  const [snapshot, backup, forget, check] = steps as [string, string, string, string];
+  assert.match(snapshot, / run --rm snapshot$/);
+  assert.match(backup, / run --rm backup$/);
+  assert.match(forget, / run --rm backup forget --prune --keep-daily 7 --keep-weekly 4 --keep-monthly 6$/);
+  assert.match(check, / run --rm backup check$/);
+});
+
+test("mac backup: no check unless asked, and the profile is an option", { skip: needsPosixBash }, () => {
+  const run = spawnSync("bash", [macBackup, "--dry-run"], { encoding: "utf8", env: { ...process.env, HOME: "/Users/alice", MEMORIA_COLIMA_PROFILE: "memoria-test", MEMORIA_ENV_FILE: "" } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /\.colima\/memoria-test\/docker\.sock/);
+  assert.doesNotMatch(run.stdout, /--env-file|backup check/);
+});
