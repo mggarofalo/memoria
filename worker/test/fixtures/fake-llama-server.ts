@@ -109,7 +109,8 @@ if (process.send) {
   process.once("message", (message: { listen?: string }, handle?: unknown) => {
     if (message.listen === "handle" && handle) {
       listenedBy = "handle";
-      server.listen(handle as Parameters<typeof server.listen>[0]);
+      // The starter keeps its copy of the socket until it hears this (handOverPort in helpers.ts).
+      server.listen(handle as Parameters<typeof server.listen>[0], () => process.send?.({ listening: true }));
     } else {
       server.listen(port, "127.0.0.1");
     }
