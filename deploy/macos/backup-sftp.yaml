@@ -1,0 +1,25 @@
+# Put the restic repository of deploy/backup.yaml on an SFTP server, such as a NAS. Used beside
+# compose.yaml and backup.yaml, never on its own; backup.sh beside this file runs it.
+#
+#   docker compose -f deploy/compose.yaml -f deploy/backup.yaml -f deploy/macos/backup-sftp.yaml run --rm backup init   # once
+#
+# The repository is restic's sftp form, sftp:user@host:/path, and the commands in backup.yaml
+# run unchanged, restore included.
+
+x-sftp: &sftp
+  environment:
+    RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY to sftp:user@host:/path}
+  secrets: [restic_password, backup_ssh_key, backup_known_hosts]
+  volumes:
+    - ./macos/ssh_config:/etc/ssh/ssh_config:ro
+
+services:
+  backup: *sftp
+  restore: *sftp
+
+secrets:
+  # The private key the SFTP account accepts, and a known_hosts line for the server.
+  backup_ssh_key:
+    file: ${MEMORIA_BACKUP_SSH_KEY_FILE:?set MEMORIA_BACKUP_SSH_KEY_FILE to the SSH key for the SFTP server}
+  backup_known_hosts:
+    file: ${MEMORIA_BACKUP_KNOWN_HOSTS_FILE:?set MEMORIA_BACKUP_KNOWN_HOSTS_FILE to a known_hosts file holding the SFTP server's key}

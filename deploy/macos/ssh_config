@@ -1,0 +1,11 @@
+# The restic container's ssh settings, mounted at /etc/ssh/ssh_config by backup-sftp.yaml.
+# Host, user and path come from RESTIC_REPOSITORY (sftp:user@host:/path); the key and the
+# host's public key come from the compose secrets. The system-wide file, not root's own
+# ~/.ssh/config, because ssh refuses a per-user config that another uid owns.
+Host *
+  IdentityFile /run/secrets/backup_ssh_key
+  IdentitiesOnly yes
+  UserKnownHostsFile /run/secrets/backup_known_hosts
+  StrictHostKeyChecking yes
+  BatchMode yes
+  ServerAliveInterval 30
