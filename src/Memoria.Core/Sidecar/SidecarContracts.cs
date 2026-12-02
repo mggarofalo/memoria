@@ -25,7 +25,11 @@ public sealed record SidecarReadiness(
 	SidecarMetadataIndexInfo Metadata,
 	SidecarJobsInfo Jobs,
 	SidecarLlmInfo? Llm = null,
-	SidecarSdkInfo? Sdk = null);
+	SidecarSdkInfo? Sdk = null,
+	SidecarGrepInfo? Grep = null);
+
+/// <summary>Whether the sidecar's <c>POST /grep</c> can run: its rg is installed and takes every flag grep uses. <see cref="Reason"/> says why not.</summary>
+public sealed record SidecarGrepInfo(bool Available, string? Version, string? Reason);
 
 /// <summary>Whether the QMD SDK carries the patches this sidecar needs. A sidecar on an unpatched SDK refuses to start, so this says so rather than gates anything.</summary>
 public sealed record SidecarSdkInfo(bool Patched);

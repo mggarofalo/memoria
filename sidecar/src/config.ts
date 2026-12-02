@@ -39,6 +39,21 @@ export interface SidecarConfig {
   /** Searches that may wait for a turn. Past that, or `searchMaxWaitMs`, a 503. */
   searchQueue: number;
   searchMaxWaitMs: number;
+  /** Greps running at once, behind a gate of their own. Each runs one `rg` on one thread. */
+  grepConcurrency: number;
+  /** Greps that may wait for a turn. Past that, or `grepMaxWaitMs`, a 503. */
+  grepQueue: number;
+  grepMaxWaitMs: number;
+  /** How long one grep may run before `rg` is killed and the partial answer returned. */
+  grepDeadlineMs: number;
+  /** Most matches one grep may ask for. */
+  grepMaxMatches: number;
+  /** Most matches per document one grep may ask for. */
+  grepMaxPerDocument: number;
+  /** Most bytes of matched text, context and paths in one grep's answer. */
+  grepMaxResponseBytes: number;
+  /** Files larger than this are not searched, and are counted as skipped. */
+  grepMaxFileBytes: number;
   /** Disable the SDK's five-minute idle unload so models stay resident. */
   keepWarm: boolean;
   /** Run one reranked query at startup so the first real request hits the warm path. */
@@ -428,6 +443,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SidecarConfig 
     searchConcurrency: readInt(env.MEMORIA_QMD_SEARCH_CONCURRENCY, 4, "MEMORIA_QMD_SEARCH_CONCURRENCY", 1, 256),
     searchQueue: readInt(env.MEMORIA_QMD_SEARCH_QUEUE, 16, "MEMORIA_QMD_SEARCH_QUEUE", 0, 4096),
     searchMaxWaitMs: readInt(env.MEMORIA_QMD_SEARCH_MAX_WAIT_MS, 10_000, "MEMORIA_QMD_SEARCH_MAX_WAIT_MS", 1, 110_000),
+    grepConcurrency: readInt(env.MEMORIA_QMD_GREP_CONCURRENCY, 2, "MEMORIA_QMD_GREP_CONCURRENCY", 1, 64),
+    grepQueue: readInt(env.MEMORIA_QMD_GREP_QUEUE, 8, "MEMORIA_QMD_GREP_QUEUE", 0, 4096),
+    grepMaxWaitMs: readInt(env.MEMORIA_QMD_GREP_MAX_WAIT_MS, 5_000, "MEMORIA_QMD_GREP_MAX_WAIT_MS", 1, 60_000),
+    grepDeadlineMs: readInt(env.MEMORIA_QMD_GREP_DEADLINE_MS, 10_000, "MEMORIA_QMD_GREP_DEADLINE_MS", 100, 30_000),
+    grepMaxMatches: readInt(env.MEMORIA_QMD_GREP_MAX_MATCHES, 1000, "MEMORIA_QMD_GREP_MAX_MATCHES", 1, 1000),
+    grepMaxPerDocument: readInt(env.MEMORIA_QMD_GREP_MAX_PER_DOCUMENT, 100, "MEMORIA_QMD_GREP_MAX_PER_DOCUMENT", 1, 100),
+    grepMaxResponseBytes: readInt(env.MEMORIA_QMD_GREP_MAX_RESPONSE_BYTES, 1_048_576, "MEMORIA_QMD_GREP_MAX_RESPONSE_BYTES", 4096, 8 * 1_048_576),
+    grepMaxFileBytes: readInt(env.MEMORIA_QMD_GREP_MAX_FILE_BYTES, 32 * 1_048_576, "MEMORIA_QMD_GREP_MAX_FILE_BYTES", 1024, 256 * 1_048_576),
     keepWarm: readBool(env.MEMORIA_QMD_KEEP_WARM, true),
     warmup: readBool(env.MEMORIA_QMD_WARMUP, true),
     logLevel: trimmed(env.MEMORIA_QMD_LOG_LEVEL) ?? "info",

@@ -371,6 +371,13 @@ type SessionSupersededResult struct {
 	Kept    []string `json:"kept"`
 }
 
+// SidecarGrepInfo defines model for SidecarGrepInfo.
+type SidecarGrepInfo struct {
+	Available bool    `json:"available"`
+	Reason    *string `json:"reason"`
+	Version   *string `json:"version"`
+}
+
 // SidecarIndexInfo defines model for SidecarIndexInfo.
 type SidecarIndexInfo struct {
 	DbPath         string `json:"dbPath"`
@@ -421,6 +428,7 @@ type SidecarModelsLoaded struct {
 
 // SidecarReadiness defines model for SidecarReadiness.
 type SidecarReadiness struct {
+	Grep          *SidecarGrepInfo         `json:"grep,omitempty"`
 	Index         SidecarIndexInfo         `json:"index"`
 	Jobs          SidecarJobsInfo          `json:"jobs"`
 	Llm           *SidecarLlmInfo          `json:"llm,omitempty"`

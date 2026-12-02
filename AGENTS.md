@@ -82,7 +82,7 @@ MEMORIA_QMD_WORKER_URL=... npm run test:live              # opt-in, against a re
 MEMORIA_QMD_WORKER_URL=... npm run bench:parity -- --db <index>   # opt-in, in-process versus worker
 ```
 
-The sidecar's `npm test` and `npm run typecheck` also cover `worker/` and `scripts/release/`, and its typecheck covers `scripts/e2e/`. CI runs `npm run test:coverage` in `sidecar/` and in `scripts/release/`, and the sidecar's integration tests under `npm run test:integration:coverage`. The worker has its own `npm test`, `npm run test:coverage`, and `npm run typecheck`, and its own CI job.
+The sidecar's grep tests run the real `rg` when it is on `PATH`, and skip without it; install ripgrep to run them locally. The sidecar's `npm test` and `npm run typecheck` also cover `worker/` and `scripts/release/`, and its typecheck covers `scripts/e2e/`. CI runs `npm run test:coverage` in `sidecar/` and in `scripts/release/`, and the sidecar's integration tests under `npm run test:integration:coverage`. The worker has its own `npm test`, `npm run test:coverage`, and `npm run typecheck`, and its own CI job.
 
 ```bash
 docker build -t memoria-api:local .                       # the image CI publishes to ghcr.io/mggarofalo/memoria

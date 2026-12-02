@@ -1,6 +1,7 @@
 import path from "node:path";
 import { homedir } from "node:os";
 import { buildApp, warmup, type App } from "./app.ts";
+import { probeRipgrep, spawnRipgrep } from "./ripgrep.ts";
 import { DeadLetterBook } from "./dead-letters.ts";
 import { isLoopbackHost, loadConfig, type SidecarConfig } from "./config.ts";
 import { openJobStore, retryJobStore, queueDbPathFor, type SqliteJobStore } from "./queue-store.ts";
@@ -77,9 +78,13 @@ async function main(): Promise<void> {
     onLlmWarning: (message) => (log ? log.warn({}, message) : earlyWarnings.push(message)),
     onVectorRepair: (rows) => earlyWarnings.push(`Removed ${rows} vector rows left with no vector by an interrupted write. Those documents will embed again.`),
   });
+  const rg = spawnRipgrep();
+  const grepStatus = await probeRipgrep(rg);
+  if (grepStatus.reason !== null) earlyWarnings.push(`Grep is off, and POST /grep answers 501. ${grepStatus.reason}`);
   const app = await buildApp({
     backend,
     config,
+    grep: { rg, status: grepStatus },
     ...(jobStore ? { jobStore } : {}),
     logger: {
       level: config.logLevel,

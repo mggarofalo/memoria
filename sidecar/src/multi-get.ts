@@ -143,7 +143,7 @@ function virtualPath(ref: DocumentRef): string {
 }
 
 /** Same three forms the SDK tries: `qmd://collection/path`, bare `path`, `collection/path`. */
-function matchesGlob(glob: string, ref: DocumentRef): boolean {
+export function matchesGlob(glob: string, ref: DocumentRef): boolean {
   return matchGlob(glob, displayPath(ref)) || matchGlob(glob, ref.path) || matchGlob(glob, virtualPath(ref));
 }
 

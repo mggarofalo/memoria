@@ -583,7 +583,8 @@
                     "models",
                     "warmup",
                     "metadata",
-                    "jobs"
+                    "jobs",
+                    "grep"
                   ],
                   "properties": {
                     "status": {
@@ -810,6 +811,34 @@
                               "type": "integer"
                             }
                           }
+                        }
+                      }
+                    },
+                    "grep": {
+                      "type": "object",
+                      "required": [
+                        "available",
+                        "version",
+                        "reason"
+                      ],
+                      "description": "Whether `POST /grep` can run: rg is installed and takes every flag grep uses. It does not change `status`.",
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "`rg --version`'s first line."
+                        },
+                        "reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Why grep cannot run, when it cannot."
                         }
                       }
                     }
@@ -882,7 +911,8 @@
                     "models",
                     "warmup",
                     "metadata",
-                    "jobs"
+                    "jobs",
+                    "grep"
                   ],
                   "properties": {
                     "status": {
@@ -1109,6 +1139,34 @@
                               "type": "integer"
                             }
                           }
+                        }
+                      }
+                    },
+                    "grep": {
+                      "type": "object",
+                      "required": [
+                        "available",
+                        "version",
+                        "reason"
+                      ],
+                      "description": "Whether `POST /grep` can run: rg is installed and takes every flag grep uses. It does not change `status`.",
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "`rg --version`'s first line."
+                        },
+                        "reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Why grep cannot run, when it cannot."
                         }
                       }
                     }
@@ -3928,6 +3986,342 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/grep": {
+      "post": {
+        "summary": "Grep the corpus",
+        "tags": [
+          "search"
+        ],
+        "description": "Run ripgrep over the documents the index holds in the given collections, narrowed by path globs and frontmatter filters, newest first. Finds exact text and regular expressions, which hybrid search cannot. The regex engine never backtracks, so backreferences and look-around are refused. A run stops at `maxMatches`, at the response budget or at the deadline, and answers with what it found so far, `truncated` and the reason. 501 when rg is not installed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "pattern"
+                ],
+                "properties": {
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "pattern": "^[^\\u0000\\n\\r]+$",
+                    "description": "A regular expression, or a literal with `fixed`. No NUL or line break."
+                  },
+                  "fixed": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Match `pattern` as a literal string."
+                  },
+                  "ignoreCase": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "word": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Match whole words only."
+                  },
+                  "collections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "description": "Search only these. Give this or `allCollections`."
+                  },
+                  "allCollections": {
+                    "type": "boolean",
+                    "description": "Search every collection. Must be said in so many words: a missing list never means all."
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "maxItems": 10,
+                    "description": "Globs over `collection/path` or `path`; a document matching any is searched. The multi-get grammar: `*`, `?` and whole-segment `**`."
+                  },
+                  "filters": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Frontmatter filters, applied after retrieval. Documents without frontmatter never match an active filter.",
+                    "properties": {
+                      "project": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "minItems": 1,
+                            "maxItems": 50
+                          }
+                        ],
+                        "description": "`project` frontmatter key; any-of when a list. Case-insensitive."
+                      },
+                      "branch": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "minItems": 1,
+                            "maxItems": 50
+                          }
+                        ],
+                        "description": "`git_branch` frontmatter key; any-of when a list. Case-insensitive."
+                      },
+                      "since": {
+                        "type": "string",
+                        "description": "Inclusive lower bound on start_time (or date): YYYY-MM-DD or ISO timestamp."
+                      },
+                      "until": {
+                        "type": "string",
+                        "description": "Inclusive upper bound; a bare date covers the whole day."
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "maxItems": 50,
+                        "description": "Every listed tag must be present. Case-insensitive."
+                      }
+                    }
+                  },
+                  "context": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3,
+                    "default": 0,
+                    "description": "Lines of context on each side of a match."
+                  },
+                  "filesOnly": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "One match per document, its first, without context: which documents match."
+                  },
+                  "maxMatches": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "default": 100
+                  },
+                  "maxPerDocument": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 10
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "matches",
+                    "documentsSearched",
+                    "documentsMatched",
+                    "documentsSkipped",
+                    "truncated",
+                    "truncatedReason",
+                    "tookMs"
+                  ],
+                  "properties": {
+                    "matches": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "file",
+                          "collection",
+                          "path",
+                          "docid",
+                          "line",
+                          "text",
+                          "before",
+                          "after",
+                          "stale"
+                        ],
+                        "properties": {
+                          "file": {
+                            "type": "string",
+                            "description": "`collection/path`. `GET /docs/{file}:{line}` reads around the match."
+                          },
+                          "collection": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "docid": {
+                            "type": "string"
+                          },
+                          "line": {
+                            "type": "integer",
+                            "description": "1-based, as `get` counts lines."
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "The matching line. One longer than 400 bytes is cut short and ends in rg's \"[... omitted end of long line]\"."
+                          },
+                          "before": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Context lines just before the match, in order."
+                          },
+                          "after": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Context lines just after the match, in order."
+                          },
+                          "stale": {
+                            "type": "boolean",
+                            "description": "True when the file differs from what the index holds, or was not checked: it changed after the last scan, so `get` may not show this line yet."
+                          }
+                        }
+                      },
+                      "description": "Newest document first; in line order within one."
+                    },
+                    "documentsSearched": {
+                      "type": "integer",
+                      "description": "Documents handed to rg before the run stopped."
+                    },
+                    "documentsMatched": {
+                      "type": "integer"
+                    },
+                    "documentsSkipped": {
+                      "type": "integer",
+                      "description": "Documents not searched because the file is larger than the sidecar searches."
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "The run stopped early, so there may be more matches."
+                    },
+                    "truncatedReason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "max_matches",
+                        "bytes",
+                        "timeout",
+                        null
+                      ],
+                      "description": "Null unless `truncated`."
+                    },
+                    "tookMs": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "rg is not installed in this sidecar: `grep_unavailable`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many greps are running. Retry after `Retry-After` seconds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

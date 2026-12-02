@@ -1,4 +1,5 @@
 import { parse as parseYaml } from "yaml";
+import { HttpError } from "./errors.ts";
 
 /**
  * Frontmatter-derived metadata. QMD indexes bodies but has no notion of
@@ -153,6 +154,18 @@ export function hasFilters(filters: SearchFilters | undefined): filters is Searc
     (filters.until !== undefined && filters.until.trim() !== "") ||
     (filters.tags !== undefined && filters.tags.length > 0)
   );
+}
+
+/** Bounds are validated up front so a bad date is a 400, not an empty result. */
+export function checkedFilters(filters: SearchFilters | undefined): SearchFilters | undefined {
+  if (!hasFilters(filters)) return undefined;
+  try {
+    if (filters.since?.trim()) parseBound(filters.since, "since");
+    if (filters.until?.trim()) parseBound(filters.until, "until");
+  } catch (err) {
+    throw new HttpError(400, "validation", err instanceof Error ? err.message : String(err));
+  }
+  return filters;
 }
 
 /**

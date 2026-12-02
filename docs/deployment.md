@@ -152,7 +152,7 @@ The sidecar's container runs as a user, not root, which limits the damage. `side
 | Image | Holds |
 |---|---|
 | `ghcr.io/mggarofalo/memoria` | `Memoria.Api` |
-| `ghcr.io/mggarofalo/memoria-qmd` | the sidecar, with the QMD SDK patched at install and no llama.cpp binaries |
+| `ghcr.io/mggarofalo/memoria-qmd` | the sidecar, with the QMD SDK patched at install, Debian's `ripgrep` for grep, and no llama.cpp binaries |
 
 Both carry the same tags:
 
@@ -543,6 +543,8 @@ It also carries the config sync fix described under [lost collection records](#l
 - **Very large files of blank lines.** Past 2.2 million break points, about 2 MiB of nothing but newlines, the chunker stops collecting more and cuts the rest at its plain chunk size. So such a document searches and embeds, with cruder chunks. A document that still cannot be chunked is set aside, and costs only itself.
 
 **Concurrent searches.** Each search holds whole bodies while it runs, so memory grows with how many run at once. `MEMORIA_QMD_SEARCH_CONCURRENCY` (4) run together, `MEMORIA_QMD_SEARCH_QUEUE` (16) wait for up to `MEMORIA_QMD_SEARCH_MAX_WAIT_MS` (10 s), and the rest get a 503 `search_busy` with `Retry-After`. Memoria.Api passes that on as a 503. Four is chosen against the 4096 MiB heap: 20 searches of 10 sub-queries over 2 MiB documents peaked at 3.1 GB with 4 running, and the same load ran out of heap at 1024 MiB unless cut to 2 running. If you lower the heap, lower this with it.
+
+**Greps.** `POST /grep` runs `rg` as a child process, one thread each, over the files the index lists. `MEMORIA_QMD_GREP_CONCURRENCY` (2) run together behind a gate of their own, so greps never take a search's turn, `MEMORIA_QMD_GREP_QUEUE` (8) wait for up to `MEMORIA_QMD_GREP_MAX_WAIT_MS` (5 s), and the rest get a 503 `grep_busy`. A run is killed at `MEMORIA_QMD_GREP_DEADLINE_MS` (10 s) and answers with what it found. Its memory is bounded by the response budget, `MEMORIA_QMD_GREP_MAX_RESPONSE_BYTES` (1 MiB), not by document size. The image checks at build time that its `rg` takes every flag grep uses; a sidecar whose `rg` is missing or too old starts anyway, with grep off and `/ready` saying why.
 
 **Connections.** One address may hold `MEMORIA_QMD_MAX_CONNECTIONS_PER_SOURCE` (64) connections, so a peer with no secret cannot use up the `MEMORIA_QMD_MAX_CONNECTIONS` total (1,024). List Memoria.Api's address in `MEMORIA_QMD_API_ADDRESSES` to give it 512. Reaching the total takes 16 addresses.
 

@@ -164,3 +164,18 @@ export const workerSchema = {
     drained: { type: "boolean", description: "Taken out of rotation by `:drain`. It finishes what it has and gets no new calls. Held in memory: a restart puts it back." },
   },
 } as const;
+
+const stringOrList = { anyOf: [{ type: "string", minLength: 1 }, { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 50 }] } as const;
+
+export const filtersSchema = {
+  type: "object",
+  additionalProperties: false,
+  description: "Frontmatter filters, applied after retrieval. Documents without frontmatter never match an active filter.",
+  properties: {
+    project: { ...stringOrList, description: "`project` frontmatter key; any-of when a list. Case-insensitive." },
+    branch: { ...stringOrList, description: "`git_branch` frontmatter key; any-of when a list. Case-insensitive." },
+    since: { type: "string", description: "Inclusive lower bound on start_time (or date): YYYY-MM-DD or ISO timestamp." },
+    until: { type: "string", description: "Inclusive upper bound; a bare date covers the whole day." },
+    tags: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 50, description: "Every listed tag must be present. Case-insensitive." },
+  },
+} as const;
