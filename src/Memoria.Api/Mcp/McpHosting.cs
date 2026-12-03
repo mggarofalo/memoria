@@ -1,12 +1,27 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Memoria.Api.Configuration;
 using Memoria.Api.Http;
 using Memoria.Api.Sidecar;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace Memoria.Api.Mcp;
 
 public static class McpHosting
 {
+	/// <summary>
+	/// The SDK's own options, except that null properties are written. The output
+	/// schema it generates marks every property required, nullable ones as
+	/// <c>[T, null]</c>, and clients such as Claude Code discard structured content
+	/// that leaves one out, which the SDK's default <c>WhenWritingNull</c> does.
+	/// Only the MCP surface uses these; the REST wire format is unchanged.
+	/// </summary>
+	internal static readonly JsonSerializerOptions ToolJson = new(McpJsonUtilities.DefaultOptions)
+	{
+		DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+	};
+
 	/// <summary>
 	/// Registers the outward MCP server over Streamable HTTP in stateless mode:
 	/// no session ids, no server-to-client requests, so any number of Claude
@@ -26,7 +41,7 @@ public static class McpHosting
 					+ "to read the passage. `list_collections` shows what is indexed. Reranked searches take a few seconds.";
 			})
 			.WithHttpTransport(options => options.Stateless = true)
-			.WithTools<MemoriaTools>();
+			.WithTools<MemoriaTools>(ToolJson);
 
 		return services;
 	}

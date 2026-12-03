@@ -214,7 +214,7 @@ public sealed class McpAuthTests(AuthApiFactory factory) : IClassFixture<AuthApi
 
 		JsonElement status = result.StructuredContent!.Value;
 		Assert.Equal(1200, status.GetProperty("totalDocuments").GetInt32());
-		Assert.False(status.TryGetProperty("needsEmbedding", out _), "the MCP serializer omits nulls; a global backlog must not appear");
+		Assert.Equal(JsonValueKind.Null, status.GetProperty("needsEmbedding").ValueKind);
 		Assert.DoesNotContain("1502", status.GetRawText());
 		Assert.DoesNotContain("codex-sessions", status.GetRawText());
 	}
