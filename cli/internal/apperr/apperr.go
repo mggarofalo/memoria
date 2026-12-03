@@ -122,7 +122,7 @@ func FromResponse(status int, header http.Header, body []byte) *Error {
 	if status == http.StatusForbidden {
 		hint = forbiddenHint(p, hint)
 	}
-	if status == http.StatusTooManyRequests {
+	if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
 		e.RetryAfter = ParseRetryAfter(header.Get("Retry-After"), time.Now())
 		if e.RetryAfter > 0 {
 			hint = "retry after " + formatSeconds(e.RetryAfter)

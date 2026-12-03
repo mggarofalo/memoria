@@ -77,6 +77,18 @@ func TestJoiners(t *testing.T) {
 	}
 }
 
+func TestWithinKeepsSpacingButNotLineBreaks(t *testing.T) {
+	for in, want := range map[string]string{
+		"\t  indented  twice ":              "\t  indented  twice ",
+		"one\ntwo\rthree\r\nfour\u2028five": "one two three four five",
+		"\x1b[2Jvisible\x07":                "visible",
+	} {
+		if got := Within(in); got != want {
+			t.Errorf("Within(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestLineCollapsesWhitespace(t *testing.T) {
 	if got := Line("a\nb\t c\r\n\x1b[2Jd"); got != "a b c d" {
 		t.Fatalf("got %q", got)

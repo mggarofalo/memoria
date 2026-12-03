@@ -77,7 +77,7 @@ memoria grep -F 'ECONNRESET:' --collection claude-sessions
 memoria grep -i 'retry(ing)? budget' --project Receipts --since 2026-01-01 -C 2
 ```
 
-Each match is a `file` and a `line`, printed as `file:line: text`. Read around it with `get` and that line as the starting line. The pattern is a regular expression unless you pass `-F` (MCP: `fixed: true`), so escape `.`, `(` and `[` or use a literal. Backreferences and look-around are refused. A run that stops at its limit says so: narrow it with a collection, a project or a date rather than raising the limit. A match marked stale is in a document changed since the index last read it, so `get` may show other text at that line until the index catches up.
+Each match is a `file` and a `line`, printed as `file:line: text`. Read around it with `get` and that line as the starting line. The pattern is a regular expression unless you pass `-F` (MCP: `fixed: true`), so escape `.`, `(` and `[` or use a literal. Backreferences and look-around are refused. A run that stops at its limit says so: narrow it with a collection, a project or a date rather than raising the limit. A match marked stale (`[stale]` after `file:line:` on the CLI, `stale: true` in MCP) is in a document changed since the index last read it, so `get` may show other text at that line until the index catches up.
 
 ## Narrow with filters
 

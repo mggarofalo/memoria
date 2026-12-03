@@ -65,7 +65,7 @@ nothing matches.`,
 	f.BoolVarP(&o.word, "word-regexp", "w", false, "Match whole words only")
 	f.Int32VarP(&o.context, "context", "C", 0, "Lines of context on each side of a match, 0 to 3")
 	f.BoolVarP(&o.filesOnly, "files-with-matches", "l", false, "Print each matching file once, not the matches")
-	f.StringArrayVarP(&o.collections, "collection", "c", nil, "Collection to search; repeat for several")
+	f.StringArrayVar(&o.collections, "collection", nil, "Collection to search; repeat for several")
 	f.StringArrayVar(&o.globs, "glob", nil, "Search only documents matching this glob over collection/path, such as 'claude-sessions/2026-11*.md'; repeatable")
 	f.Int32Var(&o.max, "max", 0, "Most matches to return, 1 to 1000")
 	f.Int32Var(&o.maxPerDocument, "max-per-document", 0, "Most matches from one document, 1 to 100")
@@ -161,14 +161,14 @@ func (a *app) reportGrep(result *api.GrepResult) error {
 	if result.TruncatedReason != nil {
 		reason = *result.TruncatedReason
 	}
-	if result.Truncated {
-		a.info(truncationNotice(reason))
-	}
 	if len(result.Matches) == 0 {
 		if reason == "timeout" {
 			return apperr.New(apperr.KindNotFound, "no matches before the server's time limit; narrow the search")
 		}
 		return apperr.New(apperr.KindNotFound, "no matches")
+	}
+	if result.Truncated {
+		a.info(truncationNotice(reason))
 	}
 	return nil
 }
@@ -179,7 +179,9 @@ func truncationNotice(reason string) string {
 		return "Stopped at the match limit, so there may be more. Narrow the search, or raise --max."
 	case "timeout":
 		return "Stopped at the server's time limit, so there may be more. Narrow the search with --collection, --glob, --project or --since."
-	default:
+	case "bytes":
 		return "Stopped at the response size limit, so there may be more. Narrow the search."
+	default:
+		return "Stopped early, so there may be more. Narrow the search."
 	}
 }

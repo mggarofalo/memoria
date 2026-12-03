@@ -12,9 +12,14 @@ function brief(result: CliResult): string {
   return (result.out + result.err).slice(0, 400);
 }
 
+/** A body that is not the readiness report means no, so it cannot stop the rest of the run. */
 async function sidecarCanGrep(h: Harness): Promise<boolean> {
   const ready = await h.sidecar("GET", "/ready");
-  return (JSON.parse(ready.text) as { grep?: { available?: boolean } }).grep?.available === true;
+  try {
+    return (JSON.parse(ready.text) as { grep?: { available?: boolean } } | null)?.grep?.available === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Runs against a server started with INGEST_SERVER. */

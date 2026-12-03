@@ -145,7 +145,7 @@ memoria status
 
 `query` searches the text as itself unless the server is set to expand queries. `--expand` asks QMD's model to expand it into more sub-queries first, which is slower and measured no better; `--expand=false` turns that off on a server that expands.
 
-`grep` finds exact text or a regular expression, where `query` finds by meaning. It runs ripgrep on the server over the indexed documents, newest first, and prints each match as `file:line: text`, with `-C` context lines as `file-line- text` and `--` between groups, as `rg` does. `memoria get <file> --from-line <line>` reads around a match. Its flags follow `rg`:
+`grep` finds exact text or a regular expression, where `query` finds by meaning. It runs ripgrep on the server over the indexed documents, newest first, and prints each match as `file:line: text`, with `-C` context lines as `file-line- text` and `--` between groups, as `rg` does. `memoria get <file> --from-line <line>` reads around a match. Its flags follow `rg` where `rg` has them:
 
 | Flag | Does |
 |---|---|
@@ -153,12 +153,12 @@ memoria status
 | `-i`, `-w` | Ignore case; match whole words only. |
 | `-C n` | Lines of context on each side, 0 to 3. |
 | `-l` | Print each matching file once. |
-| `-c`, `--collection` | Search only this collection; repeatable. With none, a key reads all its collections. |
+| `--collection` | Search only this collection; repeatable. With none, a collection-scoped key searches its own collections, and any other key the server's `DefaultCollections`, or every collection if that is not set. |
 | `--glob` | Search only documents matching a glob over `collection/path`, such as `'claude-sessions/2026-11*.md'`; repeatable. |
 | `--max`, `--max-per-document` | Most matches in all (the server's default is 100, at most 1000) and from one document (10, at most 100). |
 | `--project`, `--branch`, `--tag`, `--since`, `--until` | The frontmatter filters `query` takes. |
 
-A run stops at `--max`, at the response size limit, or at the server's time limit (10 s by default), and says so on stderr with what it found. So does a match in a document changed since the index last read it, which `get` may not show at that line yet. `grep` exits 4 when nothing matches, and 1 when the server has no ripgrep (`501`). A pattern that starts with `-` goes after `--`.
+A run stops at `--max`, at the response size limit, or at the server's time limit (10 s by default), and says so on stderr with what it found. A match in a document changed since the index last read it is printed as `file:line: [stale] text`, and stderr counts them: `get` may not show it at that line yet. `grep` exits 4 when nothing matches, and 1 when the server has no ripgrep (`501`). A pattern that starts with `-` goes after `--`.
 
 `--format` takes `json`, `table` or `markdown`. `query`, `grep`, `collections` and `status` default to a table, which for `grep` is the `file:line: text` lines; `get` and `multi-get` default to markdown.
 

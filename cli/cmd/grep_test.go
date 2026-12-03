@@ -28,7 +28,7 @@ func TestGrepSendsEveryFlag(t *testing.T) {
 	api := newFakeAPI(t, jsonReply(grepBody(twoMatches(), "")))
 	h := newHarness(t)
 	h.login(api.URL)
-	code := h.run("grep", "foo.bar(", "-F", "-i", "-w", "-C", "2", "-c", "a", "--collection", "b",
+	code := h.run("grep", "foo.bar(", "-F", "-i", "-w", "-C", "2", "--collection", "a", "--collection", "b",
 		"--glob", "a/2026-11*.md", "--max", "50", "--max-per-document", "5",
 		"--project", "P", "--branch", "main", "--tag", "x", "--since", "2026-01-01", "--until", "2026-02-01")
 	if code != 0 {
@@ -111,7 +111,7 @@ func TestGrepFilesOnly_PrintsEachFileOnce(t *testing.T) {
 
 func TestGrepFormats_AndEscapesAreStripped(t *testing.T) {
 	matches := grepMatch("c/a.md", 3, hostile, []string{hostile}, nil, true)
-	for format, marker := range map[string]string{"": "c/a.md:3: ", "table": "c/a.md:3: ", "markdown": "(changed since indexed)"} {
+	for format, marker := range map[string]string{"": "c/a.md:3: [stale] ", "table": "c/a.md:3: [stale] ", "markdown": "(changed since indexed)"} {
 		t.Run("format "+format, func(t *testing.T) {
 			api := newFakeAPI(t, jsonReply(grepBody(matches, "")))
 			h := newHarness(t)
@@ -179,6 +179,56 @@ func TestGrepSaysWhatTheMatchesDoNot(t *testing.T) {
 	}
 }
 
+func TestGrepKeepsWhitespace_InTextAndPaths(t *testing.T) {
+	matches := grepMatch("c/two  spaces.md", 7, "\t    indented  twice", []string{"  before"}, []string{}, false)
+	api := newFakeAPI(t, jsonReply(grepBody(matches, "")))
+	h := newHarness(t)
+	h.login(api.URL)
+	h.run("grep", "x")
+	if got := h.stdout.String(); got != "c/two  spaces.md-6-   before\nc/two  spaces.md:7: \t    indented  twice\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+
+	api = newFakeAPI(t, jsonReply(grepBody(matches, "")))
+	h = newHarness(t)
+	h.login(api.URL)
+	h.run("grep", "x", "-l")
+	if got := h.stdout.String(); got != "c/two  spaces.md\n" {
+		t.Fatalf("-l stdout = %q", got)
+	}
+}
+
+func TestGrepALineBreakInsideAMatchCannotStartANewLine(t *testing.T) {
+	api := newFakeAPI(t, jsonReply(grepBody(grepMatch("c/a.md", 1, "one\rc/forged.md:9: two\u2028three", nil, nil, false), "")))
+	h := newHarness(t)
+	h.login(api.URL)
+	h.run("grep", "x")
+	if got := h.stdout.String(); got != "c/a.md:1: one c/forged.md:9: two three\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestGrepMarkdown_NumbersTheMatchAndItsContext(t *testing.T) {
+	api := newFakeAPI(t, jsonReply(grepBody(grepMatch("c/a.md", 5, "five", []string{"four"}, []string{"six"}, false), "")))
+	h := newHarness(t)
+	h.login(api.URL)
+	h.run("grep", "x", "-C", "1", "--format", "markdown")
+	if got := h.stdout.String(); !strings.Contains(got, "4- four\n5: five\n6- six\n") {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestGrepAnUnknownReason_GetsAPlainNotice(t *testing.T) {
+	body := strings.Replace(grepBody(grepMatch("c/a.md", 1, "x", nil, nil, false), ""), `"truncated":false,"truncatedReason":null`, `"truncated":true,"truncatedReason":null`, 1)
+	api := newFakeAPI(t, jsonReply(body))
+	h := newHarness(t)
+	h.login(api.URL)
+	h.run("grep", "x")
+	if got := h.stderr.String(); !strings.Contains(got, "Stopped early") || strings.Contains(got, "size limit") {
+		t.Fatalf("stderr = %q", got)
+	}
+}
+
 func TestGrepWithNoMatches_Exits4(t *testing.T) {
 	for name, body := range map[string]string{
 		"none":                  grepBody("", ""),
@@ -194,6 +244,9 @@ func TestGrepWithNoMatches_Exits4(t *testing.T) {
 			if h.stdout.Len() != 0 {
 				t.Fatalf("stdout = %q", h.stdout.String())
 			}
+			if got := h.stderr.String(); strings.Count(got, "time limit") > 1 || strings.Count(got, "\n") != 1 {
+				t.Fatalf("one message, not two: %q", got)
+			}
 		})
 	}
 }
@@ -206,11 +259,14 @@ func TestGrepRefusals(t *testing.T) {
 	}{
 		{http.StatusBadRequest, "Invalid pattern: backreferences are not supported", 2},
 		{http.StatusNotImplemented, "Grep is not available: this sidecar has no usable rg.", 1},
-		{http.StatusServiceUnavailable, "Too many greps are running.", 5},
+		{http.StatusServiceUnavailable, "retry after 2s", 5},
 	} {
 		t.Run(c.detail, func(t *testing.T) {
 			api := newFakeAPI(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/problem+json")
+				if c.status == http.StatusServiceUnavailable {
+					w.Header().Set("Retry-After", "2")
+				}
 				w.WriteHeader(c.status)
 				_ = json.NewEncoder(w).Encode(map[string]any{"title": "t", "status": c.status, "detail": c.detail})
 			})

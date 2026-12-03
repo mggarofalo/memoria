@@ -21,7 +21,7 @@ func GrepText(w io.Writer, result *api.GrepResult, filesOnly bool) error {
 		for _, m := range result.Matches {
 			if !seen[m.File] {
 				seen[m.File] = true
-				fmt.Fprintln(&buf, termsafe.Line(m.File))
+				fmt.Fprintln(&buf, termsafe.Within(m.File))
 			}
 		}
 	} else {
@@ -61,21 +61,29 @@ func (g *grepWriter) write(m api.GrepMatch) {
 		g.buf.WriteString("--\n")
 	}
 	for i, text := range m.Before {
-		g.line(first+i, '-', text)
+		g.line(first+i, '-', text, false)
 	}
-	g.line(int(m.Line), ':', m.Text)
+	g.line(int(m.Line), ':', m.Text, m.Stale)
 	for i, text := range m.After {
-		g.line(int(m.Line)+1+i, '-', text)
+		g.line(int(m.Line)+1+i, '-', text, false)
 	}
 }
 
-func (g *grepWriter) line(number int, mark byte, text string) {
+func (g *grepWriter) line(number int, mark byte, text string, stale bool) {
 	if number <= g.last {
 		return
 	}
-	fmt.Fprintf(g.buf, "%s%c%d%c %s\n", termsafe.Line(g.file), mark, number, mark, termsafe.Line(text))
+	flag := ""
+	if stale {
+		flag = staleFlag + " "
+	}
+	fmt.Fprintf(g.buf, "%s%c%d%c %s%s\n", termsafe.Within(g.file), mark, number, mark, flag, termsafe.Within(text))
 	g.last = number
 }
+
+// staleFlag leads a match whose document changed after the index read it. It comes
+// after `file:line: `, so the address still reads the same way.
+const staleFlag = "[stale]"
 
 // GrepMarkdown renders each match under its `file:line`, with its context in one fence.
 func GrepMarkdown(w io.Writer, result *api.GrepResult, filesOnly bool) error {
@@ -85,19 +93,25 @@ func GrepMarkdown(w io.Writer, result *api.GrepResult, filesOnly bool) error {
 		for _, m := range result.Matches {
 			if !seen[m.File] {
 				seen[m.File] = true
-				fmt.Fprintf(&b, "- %s\n", codeSpan(termsafe.Line(m.File)))
+				fmt.Fprintf(&b, "- %s\n", codeSpan(termsafe.Within(m.File)))
 			}
 		}
 		return writeText(w, &b)
 	}
 	for _, m := range result.Matches {
-		location := codeSpan(fmt.Sprintf("%s:%d", termsafe.Line(m.File), m.Line))
+		location := codeSpan(fmt.Sprintf("%s:%d", termsafe.Within(m.File), m.Line))
 		if m.Stale {
 			location += " (changed since indexed)"
 		}
+		// Numbered as the text output marks them: `:` for the match, `-` for context.
+		first := int(m.Line) - len(m.Before)
 		lines := make([]string, 0, len(m.Before)+1+len(m.After))
-		for _, text := range append(append(append([]string{}, m.Before...), m.Text), m.After...) {
-			lines = append(lines, termsafe.Line(text))
+		for i, text := range m.Before {
+			lines = append(lines, fmt.Sprintf("%d- %s", first+i, termsafe.Within(text)))
+		}
+		lines = append(lines, fmt.Sprintf("%d: %s", m.Line, termsafe.Within(m.Text)))
+		for i, text := range m.After {
+			lines = append(lines, fmt.Sprintf("%d- %s", int(m.Line)+1+i, termsafe.Within(text)))
 		}
 		fmt.Fprintf(&b, "%s\n\n%s\n", location, fenced(strings.Join(lines, "\n")))
 	}
