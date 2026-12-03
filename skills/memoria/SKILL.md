@@ -29,6 +29,7 @@ Use the MCP tools if they are available in this session. Otherwise use the `memo
 | Task | MCP tool | CLI |
 |---|---|---|
 | Search | `search` | `memoria query` |
+| Find exact text | `grep` | none yet: use the MCP tool |
 | Read one document | `get_document` | `memoria get` |
 | Read several | `get_documents` | `memoria multi-get` |
 | See what you can read | `list_collections` | `memoria collections` |
@@ -38,6 +39,7 @@ The tools take these parameters:
 
 ```text
 search(query, intent, collections, limit, minScore, rerank, project, branch, since, until, tags, expand)
+grep(pattern, fixed, ignoreCase, word, collections, paths, context, filesOnly, maxMatches, maxPerDocument, project, branch, since, until, tags)
 get_document(reference, fromLine, maxLines, lineNumbers, includeBody)
 get_documents(ids, pattern, maxBytes, maxLines, includeBody)
 list_collections()

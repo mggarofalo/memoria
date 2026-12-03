@@ -69,7 +69,7 @@ public sealed class MemoriaTools(ScopedCorpus corpus, ICallerScope scope, IReque
 		[Description("Match pattern as a literal string. Default false.")] bool? @fixed = null,
 		[Description("Ignore case. Default false.")] bool? ignoreCase = null,
 		[Description("Match whole words only. Default false.")] bool? word = null,
-		[Description("Collections to search. Omit for the default set; list_collections shows what exists.")] string[]? collections = null,
+		[Description("Collections to grep. Omit for every collection you can read, or the server's default set if one is configured; list_collections shows what exists.")] string[]? collections = null,
 		[Description("Globs over `collection/path` or `path`, such as `claude-sessions/2026-11*.md`; a document matching any is searched. Up to 10.")] string[]? paths = null,
 		[Description("Lines of context on each side of a match, 0 to 3. Default 0.")] int? context = null,
 		[Description("Return each matching document's first match only, without context: which documents match.")] bool? filesOnly = null,

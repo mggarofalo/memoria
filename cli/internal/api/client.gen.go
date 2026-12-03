@@ -5113,7 +5113,7 @@ type GrepResponse struct {
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *GrepResult
 	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *HttpValidationProblemDetails
+	ApplicationproblemJSON400 *ProblemDetails
 	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
 	ApplicationproblemJSON401 *ProblemDetails
 	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
@@ -5136,7 +5136,7 @@ func (r GrepResponse) GetJSON200() *GrepResult {
 }
 
 // GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r GrepResponse) GetApplicationproblemJSON400() *HttpValidationProblemDetails {
+func (r GrepResponse) GetApplicationproblemJSON400() *ProblemDetails {
 	return r.ApplicationproblemJSON400
 }
 
@@ -7679,7 +7679,7 @@ func ParseGrepResponse(rsp *http.Response) (*GrepResponse, error) {
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest HttpValidationProblemDetails
+		var dest ProblemDetails
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

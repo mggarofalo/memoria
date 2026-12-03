@@ -81,7 +81,7 @@ public static class GrepRequestFactory
 			errors["pattern"] = [problem];
 		}
 
-		if (input.Collections is { Count: > MaxCollections })
+		if (SearchRequestFactory.NonEmpty(input.Collections) is { Count: > MaxCollections })
 		{
 			errors["collections"] = [$"At most {MaxCollections} collections per request."];
 		}

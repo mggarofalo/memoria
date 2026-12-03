@@ -58,6 +58,16 @@ public sealed class GrepRequestFactoryTests
 		Assert.Null(request.Filters);
 	}
 
+	[Fact]
+	public void TheCollectionCap_CountsOnlyNamedCollections()
+	{
+		string[] fifty = Enumerable.Range(0, 50).Select(i => $"c{i}").ToArray();
+
+		Assert.NotNull(GrepRequestFactory.TryBuild(new GrepRequest("x", Collections: [.. fifty, "", " "]), new SearchOptions(), new FixedScope(null), out _));
+		Assert.Null(GrepRequestFactory.TryBuild(new GrepRequest("x", Collections: [.. fifty, "c50"]), new SearchOptions(), new FixedScope(null), out Dictionary<string, string[]> errors));
+		Assert.Contains("collections", errors.Keys);
+	}
+
 	private sealed class FixedScope(string[]? collections) : ICallerScope
 	{
 		public IReadOnlyCollection<string>? Collections => collections;

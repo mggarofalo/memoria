@@ -24,6 +24,7 @@ public static class GrepEndpoints
 				+ "where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep.")
 			.WithTags("Search")
 			.ProducesValidationProblem()
+			.ProducesProblem(StatusCodes.Status400BadRequest)
 			.ProducesProblem(StatusCodes.Status501NotImplemented);
 		return group;
 	}

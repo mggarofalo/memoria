@@ -273,8 +273,9 @@ A run that stops early, at `maxMatches`, the response budget or the sidecar's de
 `truncatedReason`. When too many greps are running the answer is `503` with
 `Retry-After`, and search is not held up. A sidecar without a usable ripgrep answers
 `501` with code `grep_unavailable`. Each call is audited as `grep`, or `mcp.grep`, with
-the collections it read and the match count; the pattern only under
-`Audit:IncludeQueries`, and matched text never.
+the collections it was asked to read and the match count. A grep of every collection
+records the collections it found matches in, as the sidecar does not list what it read.
+The pattern is recorded only under `Audit:IncludeQueries`, and matched text never.
 
 ### Anonymous routes
 
