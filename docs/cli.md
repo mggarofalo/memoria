@@ -134,6 +134,8 @@ The config directory is `$XDG_CONFIG_HOME/memoria`, or `~/.config/memoria`.
 ```sh
 memoria query "api key rotation" --collection claude-sessions --limit 5
 memoria query retries --project Receipts --since 2026-01-01 --no-rerank
+memoria grep -F 'ECONNRESET:' --collection claude-sessions
+memoria grep -i 'retry(ing)? budget' --project Receipts -C 2
 memoria get claude-sessions/2026-05-01.md --from-line 40 --max-lines 20
 memoria multi-get f6feba claude-sessions/b.md
 memoria multi-get --pattern 'claude-sessions/2026-05*.md' --format json
@@ -143,7 +145,22 @@ memoria status
 
 `query` searches the text as itself unless the server is set to expand queries. `--expand` asks QMD's model to expand it into more sub-queries first, which is slower and measured no better; `--expand=false` turns that off on a server that expands.
 
-`--format` takes `json`, `table` or `markdown`. `query`, `collections` and `status` default to a table; `get` and `multi-get` default to markdown.
+`grep` finds exact text or a regular expression, where `query` finds by meaning. It runs ripgrep on the server over the indexed documents, newest first, and prints each match as `file:line: text`, with `-C` context lines as `file-line- text` and `--` between groups, as `rg` does. `memoria get <file> --from-line <line>` reads around a match. Its flags follow `rg` where `rg` has them:
+
+| Flag | Does |
+|---|---|
+| `-F`, `--fixed-strings` | Match the pattern as a literal. Without it the pattern is a Rust regular expression. The engine never backtracks, so backreferences and look-around are refused (exit 2). |
+| `-i`, `-w` | Ignore case; match whole words only. |
+| `-C n` | Lines of context on each side, 0 to 3. |
+| `-l` | Print each matching file once. |
+| `--collection` | Search only this collection; repeatable. With none, a collection-scoped key searches its own collections, and any other key the server's `DefaultCollections`, or every collection if that is not set. |
+| `--glob` | Search only documents matching a glob over `collection/path`, such as `'claude-sessions/2026-11*.md'`; repeatable. |
+| `--max`, `--max-per-document` | Most matches in all (the server's default is 100, at most 1000) and from one document (10, at most 100). |
+| `--project`, `--branch`, `--tag`, `--since`, `--until` | The frontmatter filters `query` takes. |
+
+A run stops at `--max`, at the response size limit, or at the server's time limit (10 s by default), and says so on stderr with what it found. A match in a document changed since the index last read it is printed as `file:line: [stale] text`, and stderr counts them: `get` may not show it at that line yet. `grep` exits 4 when nothing matches, and 1 when the server has no ripgrep (`501`). A pattern that starts with `-` goes after `--`.
+
+`--format` takes `json`, `table` or `markdown`. `query`, `grep`, `collections` and `status` default to a table, which for `grep` is the `file:line: text` lines; `get` and `multi-get` default to markdown.
 
 **Table and markdown output is sanitized.** Document text comes from transcripts, which can hold terminal escape sequences that write your clipboard or rewrite your screen. The CLI strips control and format characters, escape sequences, carriage returns, bidirectional overrides and variation selectors from these formats, whether or not stdout is a terminal. In markdown, snippets and multi-get bodies are fenced so a document cannot forge a result heading. Titles and names are escaped so they cannot become images or links. Zero-width joiners are kept between letters of scripts that need them, such as Persian and Hindi, and removed everywhere else, including in emoji.
 
@@ -279,7 +296,7 @@ Both `plan` and `report` exit 1 if anything could not be read: a denied folder, 
 | 1 | Other failure |
 | 2 | Bad usage, including a 400 or 422 from the server |
 | 3 | No usable key, or the server said 401 or 403 |
-| 4 | Not found, including a `multi-get` where any reference failed or nothing was returned |
+| 4 | Not found, including a `multi-get` where any reference failed or nothing was returned, and a `grep` with no match |
 | 5 | Server unavailable: 502, 503, 504, a timeout, or no connection |
 | 6 | Rate limited (429). The message includes `Retry-After` when the server sends it |
 | 7 | Refused for transport safety: plain http to anything but loopback without its opt-in, a cross-origin redirect, a stored key aimed at another server, a key from `--api-key` or `MEMORIA_API_KEY` with no server named the same way, or a login whose server nothing confirms |

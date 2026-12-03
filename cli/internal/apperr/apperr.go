@@ -122,7 +122,7 @@ func FromResponse(status int, header http.Header, body []byte) *Error {
 	if status == http.StatusForbidden {
 		hint = forbiddenHint(p, hint)
 	}
-	if status == http.StatusTooManyRequests {
+	if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
 		e.RetryAfter = ParseRetryAfter(header.Get("Retry-After"), time.Now())
 		if e.RetryAfter > 0 {
 			hint = "retry after " + formatSeconds(e.RetryAfter)
@@ -144,6 +144,7 @@ var statusClasses = map[int]statusClass{
 	http.StatusForbidden:           {KindForbidden, "forbidden", "this key lacks the scope or collection access the request needs"},
 	http.StatusNotFound:            {kind: KindNotFound, message: "not found"},
 	http.StatusTooManyRequests:     {kind: KindRateLimited, message: "rate limited"},
+	http.StatusNotImplemented:      {kind: KindGeneric, message: "the server cannot do this"},
 	http.StatusBadGateway:          {kind: KindUnavailable, message: "server unavailable"},
 	http.StatusServiceUnavailable:  {kind: KindUnavailable, message: "server unavailable"},
 	http.StatusGatewayTimeout:      {kind: KindUnavailable, message: "server unavailable"},

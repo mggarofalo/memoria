@@ -46,6 +46,14 @@ func Text(s string) string {
 	return b.String()
 }
 
+// Within sanitizes one line of a document shown as itself, such as a grep match
+// or a path: spaces and tabs stay as they are, and anything that would start a
+// new line becomes a space, so the text keeps its indentation and cannot break the
+// one-match-per-line output it sits in.
+func Within(s string) string {
+	return strings.ReplaceAll(Text(s), "\n", " ")
+}
+
 // Line sanitizes text destined for one line, such as a table cell or an error
 // message: whitespace runs, including newlines, collapse to one space.
 func Line(s string) string {
