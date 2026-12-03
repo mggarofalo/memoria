@@ -30,6 +30,11 @@ internal static class ContractMapping
 			hit.Metadata);
 	}
 
+	public static GrepMatch ToContract(this SidecarGrepMatch match)
+	{
+		return new GrepMatch(match.Docid, match.File, match.Collection, match.Path, match.Line, match.Text, match.Before, match.After, match.Stale);
+	}
+
 	public static Document ToContract(this SidecarDocument document)
 	{
 		return new Document(

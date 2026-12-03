@@ -302,6 +302,123 @@
         ]
       }
     },
+    "/v1/grep": {
+      "post": {
+        "tags": [
+          "Search"
+        ],
+        "summary": "Find exact text or a pattern",
+        "description": "Runs ripgrep over the indexed documents: exact text with `fixed`, or a regular expression, which search cannot match (`foo.bar(`, `ECONNRESET:`, a path fragment). Each match is a `file` and `line`: `GET /v1/docs/{file}?fromLine={line}` reads around it. Documents run newest first. The engine never backtracks, so backreferences and look-around are refused with 400 `invalid_pattern`. A run stops at `maxMatches` (default 100), at the response budget, or at the sidecar's deadline (default 10 s), and still answers 200 with what it found, `truncated` and `truncatedReason`. `stale` marks a match in a file changed since the index last read it, where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep. Requires the `read` scope.",
+        "operationId": "grep",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrepRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrepResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not Implemented",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ]
+      }
+    },
     "/v1/docs/{id}": {
       "get": {
         "tags": [
@@ -3329,6 +3446,198 @@
           "source": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "FrontmatterFilters": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "branch": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "since": {
+            "type": "string",
+            "nullable": true
+          },
+          "until": {
+            "type": "string",
+            "nullable": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          }
+        }
+      },
+      "GrepMatch": {
+        "required": [
+          "docid",
+          "file",
+          "collection",
+          "path",
+          "line",
+          "text",
+          "before",
+          "after",
+          "stale"
+        ],
+        "type": "object",
+        "properties": {
+          "docid": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "text": {
+            "type": "string"
+          },
+          "before": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        }
+      },
+      "GrepRequest": {
+        "required": [
+          "pattern"
+        ],
+        "type": "object",
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "nullable": true
+          },
+          "fixed": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "ignoreCase": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "word": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "collections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "filters": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FrontmatterFilters"
+              }
+            ],
+            "nullable": true
+          },
+          "context": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "filesOnly": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "maxMatches": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "maxPerDocument": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          }
+        }
+      },
+      "GrepResult": {
+        "required": [
+          "matches",
+          "documentsSearched",
+          "documentsMatched",
+          "documentsSkipped",
+          "truncated",
+          "truncatedReason",
+          "tookMs"
+        ],
+        "type": "object",
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GrepMatch"
+            }
+          },
+          "documentsSearched": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "documentsMatched": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "documentsSkipped": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "truncatedReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "tookMs": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },

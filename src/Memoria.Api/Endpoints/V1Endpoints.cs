@@ -22,6 +22,7 @@ public static class V1Endpoints
 			.ProducesProblem(StatusCodes.Status504GatewayTimeout);
 
 		v1.MapSearch();
+		v1.MapGrep();
 		v1.MapDocuments();
 		v1.MapCollections();
 

@@ -27,6 +27,9 @@ public interface IMemoriaQmdClient
 	/// <summary>Several documents by glob and/or a list of references.</summary>
 	Task<SidecarMultiGetResponse> MultiGetAsync(SidecarMultiGetRequest request, CancellationToken cancellationToken = default);
 
+	/// <summary>Exact text or a regular expression over the indexed documents, through the sidecar's rg. Partial results come back marked truncated.</summary>
+	Task<SidecarGrepResponse> GrepAsync(SidecarGrepRequest request, CancellationToken cancellationToken = default);
+
 	/// <summary>Every collection the sidecar serves.</summary>
 	Task<SidecarCollectionsResponse> ListCollectionsAsync(CancellationToken cancellationToken = default);
 

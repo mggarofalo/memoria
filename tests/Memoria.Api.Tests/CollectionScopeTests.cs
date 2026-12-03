@@ -59,6 +59,54 @@ public sealed class CollectionScopeTests(AuthApiFactory factory) : IClassFixture
 		Assert.Empty(factory.Sidecar.Requests);
 	}
 
+	// --- grep -----------------------------------------------------------------------------------------------------
+
+	[Fact]
+	public async Task Grep_NamingNoCollection_SendsTheAllowlist_AndDropsAMatchTheSidecarShouldNotHaveSent()
+	{
+		factory.Sidecar.Requests.Clear();
+		factory.Sidecar.On("POST", "/grep", HttpStatusCode.OK, SidecarFixtures.GrepResponse);
+		HttpClient reader = await factory.ReaderOfAsync(Allowed);
+
+		HttpResponseMessage response = await reader.PostAsJsonAsync("/v1/grep", new { pattern = "ECONNRESET" });
+
+		Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+		FakeSidecar.RecordedRequest sent = factory.Sidecar.Single();
+		Assert.Equal($"[\"{Allowed}\"]", Sent(sent, "collections"));
+		Assert.DoesNotContain("allCollections", sent.Body!, StringComparison.Ordinal);
+		GrepResult result = (await response.Content.ReadFromJsonAsync<GrepResult>(Json))!;
+		Assert.Equal([Allowed], result.Matches.Select(m => m.Collection));
+		Assert.Equal(1, result.DocumentsMatched);
+	}
+
+	[Theory]
+	[InlineData(OtherCollection)]
+	[InlineData("does-not-exist")]
+	[InlineData("CLAUDE-SESSIONS")]
+	public async Task Grep_NamingACollectionOutsideTheScope_IsRefused_WithoutAskingTheSidecar(string collection)
+	{
+		factory.Sidecar.Requests.Clear();
+		HttpClient reader = await factory.ReaderOfAsync(Allowed);
+
+		HttpResponseMessage response = await reader.PostAsJsonAsync("/v1/grep", new { pattern = "x", collections = new[] { Allowed, collection } });
+
+		Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+		Assert.Contains("collection_forbidden", await response.Content.ReadAsStringAsync());
+		Assert.Empty(factory.Sidecar.Requests);
+	}
+
+	[Fact]
+	public async Task Grep_AnAllCollectionsKey_SaysAllCollectionsInSoManyWords()
+	{
+		factory.Sidecar.Requests.Clear();
+		factory.Sidecar.On("POST", "/grep", HttpStatusCode.OK, SidecarFixtures.GrepResponse);
+		HttpClient reader = await factory.ClientWithScopesAsync([MemoriaScopes.Read], allCollections: true);
+
+		Assert.Equal(HttpStatusCode.OK, (await reader.PostAsJsonAsync("/v1/grep", new { pattern = "x" })).StatusCode);
+
+		Assert.Equal("true", Sent(factory.Sidecar.Single(), "allCollections"));
+	}
+
 	[Fact]
 	public async Task Search_MixingAllowedAndForbidden_IsRefused()
 	{

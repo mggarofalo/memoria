@@ -27,7 +27,8 @@ public sealed class McpServerIdentityTests(MemoriaApiFactory factory) : IClassFi
 		Assert.Equal(
 			"Memoria searches the user's own accumulated record: Claude Code and Codex transcripts, issues, notes. "
 			+ "Start with `search` (add `intent` for better ranking), then `get_document` with the hit's `line` as fromLine "
-			+ "to read the passage. `list_collections` shows what is indexed. Reranked searches take a few seconds.",
+			+ "to read the passage. For exact text, such as an error message or a code fragment, use `grep`, then `get_document` at the match's line. "
+			+ "`list_collections` shows what is indexed. Reranked searches take a few seconds.",
 			client.ServerInstructions);
 	}
 

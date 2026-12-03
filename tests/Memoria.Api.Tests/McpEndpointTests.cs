@@ -21,7 +21,7 @@ public sealed class McpEndpointTests(MemoriaApiFactory factory) : IClassFixture<
 	}
 
 	[Fact]
-	public async Task Server_IdentifiesItselfAndListsTheFiveTools()
+	public async Task Server_IdentifiesItselfAndListsTheSixTools()
 	{
 		await using McpClient client = await ConnectAsync();
 
@@ -29,7 +29,7 @@ public sealed class McpEndpointTests(MemoriaApiFactory factory) : IClassFixture<
 		Assert.False(string.IsNullOrEmpty(client.ServerInstructions));
 
 		IList<McpClientTool> tools = await client.ListToolsAsync();
-		Assert.Equal(["get_document", "get_documents", "list_collections", "search", "status"], tools.Select(t => t.Name).Order().ToArray());
+		Assert.Equal(["get_document", "get_documents", "grep", "list_collections", "search", "status"], tools.Select(t => t.Name).Order().ToArray());
 
 		McpClientTool search = tools.Single(t => t.Name == "search");
 		Assert.Contains("hybrid", search.Description, StringComparison.OrdinalIgnoreCase);

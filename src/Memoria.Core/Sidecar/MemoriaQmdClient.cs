@@ -67,6 +67,12 @@ public sealed class MemoriaQmdClient(HttpClient http) : IMemoriaQmdClient
 		return GetAsync(DocumentPath(reference, query), SidecarJsonContext.Default.SidecarDocument, cancellationToken);
 	}
 
+	public Task<SidecarGrepResponse> GrepAsync(SidecarGrepRequest request, CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(request);
+		return PostAsync("grep", request, SidecarJsonContext.Default.SidecarGrepRequest, SidecarJsonContext.Default.SidecarGrepResponse, cancellationToken);
+	}
+
 	public async Task<SidecarMultiGetResponse> MultiGetAsync(SidecarMultiGetRequest request, CancellationToken cancellationToken = default)
 	{
 		ArgumentNullException.ThrowIfNull(request);

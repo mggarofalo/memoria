@@ -34,13 +34,14 @@ public sealed class McpOutputSchemaTests(AuthApiFactory factory) : IClassFixture
 		  "modifiedAt": "2026-02-11T12:00:00.000Z", "bodyLength": 10, "fromLine": null, "maxLines": null, "body": null, "metadata": null }
 		""";
 
-	public static TheoryData<string> StructuredTools => ["search", "get_document", "get_documents", "list_collections", "status"];
+	public static TheoryData<string> StructuredTools => ["search", "grep", "get_document", "get_documents", "list_collections", "status"];
 
 	[Theory]
 	[MemberData(nameof(StructuredTools))]
 	public async Task StructuredContent_MatchesTheToolsOwnOutputSchema_WithNullFields(string tool)
 	{
 		factory.Sidecar.On("POST", "/search", HttpStatusCode.OK, SearchWithNulls);
+		factory.Sidecar.On("POST", "/grep", HttpStatusCode.OK, SidecarFixtures.GrepResponse);
 		factory.Sidecar.On("GET", "/docs/claude-sessions/a.md", HttpStatusCode.OK, DocumentWithNulls);
 		factory.Sidecar.On("POST", "/docs:multiGet", HttpStatusCode.OK, SidecarFixtures.MultiGet);
 		factory.Sidecar.On("GET", "/collections", HttpStatusCode.OK, SidecarFixtures.Collections);
@@ -54,6 +55,7 @@ public sealed class McpOutputSchemaTests(AuthApiFactory factory) : IClassFixture
 		CallToolResult result = await client.CallToolAsync(tool, tool switch
 		{
 			"search" => new Dictionary<string, object?> { ["query"] = "auth" },
+			"grep" => new Dictionary<string, object?> { ["pattern"] = "ECONNRESET" },
 			"get_document" => new Dictionary<string, object?> { ["reference"] = "claude-sessions/a.md" },
 			"get_documents" => new Dictionary<string, object?> { ["pattern"] = "*/*.md" },
 			_ => new Dictionary<string, object?>(),

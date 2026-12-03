@@ -123,6 +123,54 @@ type DocumentMetadata struct {
 	Tags      []string `json:"tags"`
 }
 
+// FrontmatterFilters defines model for FrontmatterFilters.
+type FrontmatterFilters struct {
+	Branch  *[]string `json:"branch,omitempty"`
+	Project *[]string `json:"project,omitempty"`
+	Since   *string   `json:"since,omitempty"`
+	Tags    *[]string `json:"tags,omitempty"`
+	Until   *string   `json:"until,omitempty"`
+}
+
+// GrepMatch defines model for GrepMatch.
+type GrepMatch struct {
+	After      []string `json:"after"`
+	Before     []string `json:"before"`
+	Collection string   `json:"collection"`
+	Docid      string   `json:"docid"`
+	File       string   `json:"file"`
+	Line       int32    `json:"line"`
+	Path       string   `json:"path"`
+	Stale      bool     `json:"stale"`
+	Text       string   `json:"text"`
+}
+
+// GrepRequest defines model for GrepRequest.
+type GrepRequest struct {
+	Collections    *[]string           `json:"collections,omitempty"`
+	Context        *int32              `json:"context,omitempty"`
+	FilesOnly      *bool               `json:"filesOnly,omitempty"`
+	Filters        *FrontmatterFilters `json:"filters,omitempty"`
+	Fixed          *bool               `json:"fixed,omitempty"`
+	IgnoreCase     *bool               `json:"ignoreCase,omitempty"`
+	MaxMatches     *int32              `json:"maxMatches,omitempty"`
+	MaxPerDocument *int32              `json:"maxPerDocument,omitempty"`
+	Paths          *[]string           `json:"paths,omitempty"`
+	Pattern        *string             `json:"pattern"`
+	Word           *bool               `json:"word,omitempty"`
+}
+
+// GrepResult defines model for GrepResult.
+type GrepResult struct {
+	DocumentsMatched  int32       `json:"documentsMatched"`
+	DocumentsSearched int32       `json:"documentsSearched"`
+	DocumentsSkipped  int32       `json:"documentsSkipped"`
+	Matches           []GrepMatch `json:"matches"`
+	TookMs            int32       `json:"tookMs"`
+	Truncated         bool        `json:"truncated"`
+	TruncatedReason   *string     `json:"truncatedReason"`
+}
+
 // HealthReport defines model for HealthReport.
 type HealthReport struct {
 	Status  string  `json:"status"`
@@ -670,6 +718,9 @@ type GetDocumentsJSONRequestBody = MultiGetRequest
 // IngestDocumentJSONRequestBody defines body for IngestDocument for application/json ContentType.
 type IngestDocumentJSONRequestBody = DocumentIngestRequest
 
+// GrepJSONRequestBody defines body for Grep for application/json ContentType.
+type GrepJSONRequestBody = GrepRequest
+
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
 
@@ -927,6 +978,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/documents (the `IngestDocument` operationId).
 	IngestDocument(ctx context.Context, params *IngestDocumentParams, body IngestDocumentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GrepWithBody Find exact text or a pattern
+	//
+	// Runs ripgrep over the indexed documents: exact text with `fixed`, or a regular expression, which search cannot match (`foo.bar(`, `ECONNRESET:`, a path fragment). Each match is a `file` and `line`: `GET /v1/docs/{file}?fromLine={line}` reads around it. Documents run newest first. The engine never backtracks, so backreferences and look-around are refused with 400 `invalid_pattern`. A run stops at `maxMatches` (default 100), at the response budget, or at the sidecar's deadline (default 10 s), and still answers 200 with what it found, `truncated` and `truncatedReason`. `stale` marks a match in a file changed since the index last read it, where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep. Requires the `read` scope.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/grep (the `Grep` operationId).
+	GrepWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// Grep Find exact text or a pattern
+	//
+	// Runs ripgrep over the indexed documents: exact text with `fixed`, or a regular expression, which search cannot match (`foo.bar(`, `ECONNRESET:`, a path fragment). Each match is a `file` and `line`: `GET /v1/docs/{file}?fromLine={line}` reads around it. Documents run newest first. The engine never backtracks, so backreferences and look-around are refused with 400 `invalid_pattern`. A run stops at `maxMatches` (default 100), at the response budget, or at the sidecar's deadline (default 10 s), and still answers 200 with what it found, `truncated` and `truncatedReason`. `stale` marks a match in a file changed since the index last read it, where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep. Requires the `read` scope.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/grep (the `Grep` operationId).
+	Grep(ctx context.Context, body GrepJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetRenderedIngestStatus What is recorded for a rendered document's path
 	//
@@ -1389,6 +1458,44 @@ func (c *Client) IngestDocumentWithBody(ctx context.Context, params *IngestDocum
 // Corresponds with POST /v1/documents (the `IngestDocument` operationId).
 func (c *Client) IngestDocument(ctx context.Context, params *IngestDocumentParams, body IngestDocumentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewIngestDocumentRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GrepWithBody Find exact text or a pattern
+//
+// Runs ripgrep over the indexed documents: exact text with `fixed`, or a regular expression, which search cannot match (`foo.bar(`, `ECONNRESET:`, a path fragment). Each match is a `file` and `line`: `GET /v1/docs/{file}?fromLine={line}` reads around it. Documents run newest first. The engine never backtracks, so backreferences and look-around are refused with 400 `invalid_pattern`. A run stops at `maxMatches` (default 100), at the response budget, or at the sidecar's deadline (default 10 s), and still answers 200 with what it found, `truncated` and `truncatedReason`. `stale` marks a match in a file changed since the index last read it, where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep. Requires the `read` scope.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/grep (the `Grep` operationId).
+func (c *Client) GrepWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrepRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// Grep Find exact text or a pattern
+//
+// Runs ripgrep over the indexed documents: exact text with `fixed`, or a regular expression, which search cannot match (`foo.bar(`, `ECONNRESET:`, a path fragment). Each match is a `file` and `line`: `GET /v1/docs/{file}?fromLine={line}` reads around it. Documents run newest first. The engine never backtracks, so backreferences and look-around are refused with 400 `invalid_pattern`. A run stops at `maxMatches` (default 100), at the response budget, or at the sidecar's deadline (default 10 s), and still answers 200 with what it found, `truncated` and `truncatedReason`. `stale` marks a match in a file changed since the index last read it, where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep. Requires the `read` scope.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/grep (the `Grep` operationId).
+func (c *Client) Grep(ctx context.Context, body GrepJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGrepRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2326,6 +2433,46 @@ func NewIngestDocumentRequestWithBody(server string, params *IngestDocumentParam
 	return req, nil
 }
 
+// NewGrepRequest calls the generic Grep builder with application/json body
+func NewGrepRequest(server string, body GrepJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewGrepRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewGrepRequestWithBody constructs an http.Request for the Grep method, with any body, and a specified content type
+func NewGrepRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/grep")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetRenderedIngestStatusRequest constructs an http.Request for the GetRenderedIngestStatus method
 func NewGetRenderedIngestStatusRequest(server string, params *GetRenderedIngestStatusParams) (*http.Request, error) {
 	var err error
@@ -3198,6 +3345,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/documents (the `IngestDocument` operationId).
 	IngestDocumentWithResponse(ctx context.Context, params *IngestDocumentParams, body IngestDocumentJSONRequestBody, reqEditors ...RequestEditorFn) (*IngestDocumentResponse, error)
+
+	// GrepWithBodyWithResponse Find exact text or a pattern
+	//
+	// Runs ripgrep over the indexed documents: exact text with `fixed`, or a regular expression, which search cannot match (`foo.bar(`, `ECONNRESET:`, a path fragment). Each match is a `file` and `line`: `GET /v1/docs/{file}?fromLine={line}` reads around it. Documents run newest first. The engine never backtracks, so backreferences and look-around are refused with 400 `invalid_pattern`. A run stops at `maxMatches` (default 100), at the response budget, or at the sidecar's deadline (default 10 s), and still answers 200 with what it found, `truncated` and `truncatedReason`. `stale` marks a match in a file changed since the index last read it, where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep. Requires the `read` scope.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/grep (the `Grep` operationId).
+	GrepWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrepResponse, error)
+
+	// GrepWithResponse Find exact text or a pattern
+	//
+	// Runs ripgrep over the indexed documents: exact text with `fixed`, or a regular expression, which search cannot match (`foo.bar(`, `ECONNRESET:`, a path fragment). Each match is a `file` and `line`: `GET /v1/docs/{file}?fromLine={line}` reads around it. Documents run newest first. The engine never backtracks, so backreferences and look-around are refused with 400 `invalid_pattern`. A run stops at `maxMatches` (default 100), at the response budget, or at the sidecar's deadline (default 10 s), and still answers 200 with what it found, `truncated` and `truncatedReason`. `stale` marks a match in a file changed since the index last read it, where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep. Requires the `read` scope.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/grep (the `Grep` operationId).
+	GrepWithResponse(ctx context.Context, body GrepJSONRequestBody, reqEditors ...RequestEditorFn) (*GrepResponse, error)
 
 	// GetRenderedIngestStatusWithResponse What is recorded for a rendered document's path
 	//
@@ -4942,6 +5107,103 @@ func (r IngestDocumentResponse) ContentType() string {
 	return ""
 }
 
+type GrepResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GrepResult
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *ProblemDetails
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *ProblemDetails
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *ProblemDetails
+	// ApplicationproblemJSON429 the response for an HTTP 429 `application/problem+json` response
+	ApplicationproblemJSON429 *ProblemDetails
+	// ApplicationproblemJSON501 the response for an HTTP 501 `application/problem+json` response
+	ApplicationproblemJSON501 *ProblemDetails
+	// ApplicationproblemJSON502 the response for an HTTP 502 `application/problem+json` response
+	ApplicationproblemJSON502 *ProblemDetails
+	// ApplicationproblemJSON503 the response for an HTTP 503 `application/problem+json` response
+	ApplicationproblemJSON503 *ProblemDetails
+	// ApplicationproblemJSON504 the response for an HTTP 504 `application/problem+json` response
+	ApplicationproblemJSON504 *ProblemDetails
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GrepResponse) GetJSON200() *GrepResult {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r GrepResponse) GetApplicationproblemJSON400() *ProblemDetails {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r GrepResponse) GetApplicationproblemJSON401() *ProblemDetails {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r GrepResponse) GetApplicationproblemJSON403() *ProblemDetails {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON429 returns the response for an HTTP 429 `application/problem+json` response
+func (r GrepResponse) GetApplicationproblemJSON429() *ProblemDetails {
+	return r.ApplicationproblemJSON429
+}
+
+// GetApplicationproblemJSON501 returns the response for an HTTP 501 `application/problem+json` response
+func (r GrepResponse) GetApplicationproblemJSON501() *ProblemDetails {
+	return r.ApplicationproblemJSON501
+}
+
+// GetApplicationproblemJSON502 returns the response for an HTTP 502 `application/problem+json` response
+func (r GrepResponse) GetApplicationproblemJSON502() *ProblemDetails {
+	return r.ApplicationproblemJSON502
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r GrepResponse) GetApplicationproblemJSON503() *ProblemDetails {
+	return r.ApplicationproblemJSON503
+}
+
+// GetApplicationproblemJSON504 returns the response for an HTTP 504 `application/problem+json` response
+func (r GrepResponse) GetApplicationproblemJSON504() *ProblemDetails {
+	return r.ApplicationproblemJSON504
+}
+
+// GetBody returns the raw response body bytes
+func (r GrepResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GrepResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GrepResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GrepResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetRenderedIngestStatusResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5882,6 +6144,36 @@ func (c *ClientWithResponses) IngestDocumentWithResponse(ctx context.Context, pa
 		return nil, err
 	}
 	return ParseIngestDocumentResponse(rsp)
+}
+
+// GrepWithBodyWithResponse Find exact text or a pattern
+//
+// Runs ripgrep over the indexed documents: exact text with `fixed`, or a regular expression, which search cannot match (`foo.bar(`, `ECONNRESET:`, a path fragment). Each match is a `file` and `line`: `GET /v1/docs/{file}?fromLine={line}` reads around it. Documents run newest first. The engine never backtracks, so backreferences and look-around are refused with 400 `invalid_pattern`. A run stops at `maxMatches` (default 100), at the response budget, or at the sidecar's deadline (default 10 s), and still answers 200 with what it found, `truncated` and `truncatedReason`. `stale` marks a match in a file changed since the index last read it, where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep. Requires the `read` scope.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/grep (the `Grep` operationId).
+func (c *ClientWithResponses) GrepWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GrepResponse, error) {
+	rsp, err := c.GrepWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGrepResponse(rsp)
+}
+
+// GrepWithResponse Find exact text or a pattern
+//
+// Runs ripgrep over the indexed documents: exact text with `fixed`, or a regular expression, which search cannot match (`foo.bar(`, `ECONNRESET:`, a path fragment). Each match is a `file` and `line`: `GET /v1/docs/{file}?fromLine={line}` reads around it. Documents run newest first. The engine never backtracks, so backreferences and look-around are refused with 400 `invalid_pattern`. A run stops at `maxMatches` (default 100), at the response budget, or at the sidecar's deadline (default 10 s), and still answers 200 with what it found, `truncated` and `truncatedReason`. `stale` marks a match in a file changed since the index last read it, where the document endpoint may not show that line yet. 501 `grep_unavailable` means the sidecar has no usable ripgrep. Requires the `read` scope.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/grep (the `Grep` operationId).
+func (c *ClientWithResponses) GrepWithResponse(ctx context.Context, body GrepJSONRequestBody, reqEditors ...RequestEditorFn) (*GrepResponse, error) {
+	rsp, err := c.Grep(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGrepResponse(rsp)
 }
 
 // GetRenderedIngestStatusWithResponse What is recorded for a rendered document's path
@@ -7338,6 +7630,88 @@ func ParseIngestDocumentResponse(rsp *http.Response) (*IngestDocumentResponse, e
 			return nil, err
 		}
 		response.ApplicationproblemJSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ProblemDetails
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ProblemDetails
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 504:
+		var dest ProblemDetails
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON504 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGrepResponse parses an HTTP response from a GrepWithResponse call
+func ParseGrepResponse(rsp *http.Response) (*GrepResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GrepResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GrepResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ProblemDetails
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ProblemDetails
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ProblemDetails
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest ProblemDetails
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
+		var dest ProblemDetails
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON501 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
 		var dest ProblemDetails

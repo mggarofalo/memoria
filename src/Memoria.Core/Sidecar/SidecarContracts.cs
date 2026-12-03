@@ -196,6 +196,51 @@ public sealed record SidecarMultiGetResponse(
 
 public sealed record SidecarSkippedDocument(string File, string Reason);
 
+/// <summary>
+/// Body of <c>POST /grep</c>. Exactly one of a non-empty <see cref="Collections"/> or
+/// <see cref="AllCollections"/> set to true: the sidecar never reads a missing list as all.
+/// </summary>
+public sealed record SidecarGrepRequest
+{
+	public required string Pattern { get; init; }
+	public bool? Fixed { get; init; }
+	public bool? IgnoreCase { get; init; }
+	public bool? Word { get; init; }
+	public IReadOnlyList<string>? Collections { get; init; }
+	public bool? AllCollections { get; init; }
+
+	/// <summary>Globs over <c>collection/path</c> or <c>path</c>; a document matching any is searched.</summary>
+	public IReadOnlyList<string>? Paths { get; init; }
+
+	public SidecarSearchFilters? Filters { get; init; }
+	public int? Context { get; init; }
+	public bool? FilesOnly { get; init; }
+	public int? MaxMatches { get; init; }
+	public int? MaxPerDocument { get; init; }
+}
+
+/// <summary>Result of <c>POST /grep</c>. A run that stopped early still answers 200, with <see cref="Truncated"/> and the reason.</summary>
+public sealed record SidecarGrepResponse(
+	IReadOnlyList<SidecarGrepMatch> Matches,
+	int DocumentsSearched,
+	int DocumentsMatched,
+	int DocumentsSkipped,
+	bool Truncated,
+	string? TruncatedReason,
+	int TookMs);
+
+/// <summary>One matching line. <see cref="Stale"/> means the file differs from the index, so <c>get</c> at <see cref="Line"/> may not show <see cref="Text"/> yet.</summary>
+public sealed record SidecarGrepMatch(
+	string File,
+	string Collection,
+	string Path,
+	string Docid,
+	int Line,
+	string Text,
+	IReadOnlyList<string> Before,
+	IReadOnlyList<string> After,
+	bool Stale);
+
 /// <summary><c>GET /collections</c>.</summary>
 public sealed record SidecarCollectionsResponse(IReadOnlyList<SidecarCollection> Collections);
 
@@ -344,6 +389,8 @@ public sealed record SidecarPauseResponse(bool Paused, SidecarJobCounts Jobs);
 [JsonSerializable(typeof(SidecarDocument))]
 [JsonSerializable(typeof(SidecarMultiGetRequest))]
 [JsonSerializable(typeof(SidecarMultiGetResponse))]
+[JsonSerializable(typeof(SidecarGrepRequest))]
+[JsonSerializable(typeof(SidecarGrepResponse))]
 [JsonSerializable(typeof(SidecarCollectionsResponse))]
 [JsonSerializable(typeof(SidecarIngestRequest))]
 [JsonSerializable(typeof(SidecarIngestResponse))]
