@@ -304,6 +304,9 @@ jobs:
         run: |
           npm ci --no-fund --no-audit --prefix ..
           npm ci --no-fund --no-audit
+      # POST /grep runs rg; its tests use the real binary, and fail here without it.
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep
       - name: Typecheck
         run: npm run typecheck
       - name: Complexity

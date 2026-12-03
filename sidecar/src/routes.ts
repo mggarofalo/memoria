@@ -6,9 +6,9 @@ import { SIDECAR_VERSION } from "./app.ts";
 import { HttpError } from "./errors.ts";
 import { isRootEmpty, removeDocument, resolveDeleteTarget, resolveTarget, writeDocument } from "./ingest.ts";
 import { parseLineRange } from "./line-range.ts";
-import { hasFilters, matchesFilters, parseBound, type DocumentMetadata, type SearchFilters } from "./metadata.ts";
+import { checkedFilters, matchesFilters, type DocumentMetadata, type SearchFilters } from "./metadata.ts";
 import { DEFAULT_MAX_TOTAL_BYTES, MAX_BYTES_CEILING, MAX_REFERENCE_LENGTH, MAX_TOTAL_BYTES_CEILING, resolveLookup, resolveMultiGet } from "./multi-get.ts";
-import { errorResponses, metadataOrNull } from "./schemas.ts";
+import { errorResponses, filtersSchema, metadataOrNull } from "./schemas.ts";
 import { sharedFor } from "./shared-result.ts";
 import type { DocumentInfo, DocumentLookupError, QmdBackend, SearchHit, SearchQuery } from "./store.ts";
 
@@ -104,18 +104,6 @@ function checkSearchable(query: string, searches: SearchQuery[] | undefined): vo
   if (lexical.some((q) => !/[\p{L}\p{N}]/u.test(q))) throw new HttpError(400, "validation", "A search needs at least one letter or number");
 }
 
-/** Bounds are validated up front so a bad date is a 400, not an empty result. */
-function checkedFilters(filters: SearchFilters | undefined): SearchFilters | undefined {
-  if (!hasFilters(filters)) return undefined;
-  try {
-    if (filters.since?.trim()) parseBound(filters.since, "since");
-    if (filters.until?.trim()) parseBound(filters.until, "until");
-  } catch (err) {
-    throw new HttpError(400, "validation", err instanceof Error ? err.message : String(err));
-  }
-  return filters;
-}
-
 /** Filters apply after retrieval, so a filtered search has to fetch more than it will return. */
 function searchWindow(body: SearchBody, filtered: boolean, config: { filterOverfetch: number; filterMaxFetch: number }): { fetchLimit: number; candidateLimit: number | undefined } {
   if (!filtered) return { fetchLimit: body.limit, candidateLimit: body.candidateLimit };
@@ -144,21 +132,6 @@ function searchResult(hit: SearchHit, line: number, snippet: string, meta: Docum
 }
 
 // --- schemas local to routes -------------------------------------------------
-
-const stringOrList = { anyOf: [{ type: "string", minLength: 1 }, { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 50 }] } as const;
-
-const filtersSchema = {
-  type: "object",
-  additionalProperties: false,
-  description: "Frontmatter filters, applied after retrieval. Documents without frontmatter never match an active filter.",
-  properties: {
-    project: { ...stringOrList, description: "`project` frontmatter key; any-of when a list. Case-insensitive." },
-    branch: { ...stringOrList, description: "`git_branch` frontmatter key; any-of when a list. Case-insensitive." },
-    since: { type: "string", description: "Inclusive lower bound on start_time (or date): YYYY-MM-DD or ISO timestamp." },
-    until: { type: "string", description: "Inclusive upper bound; a bare date covers the whole day." },
-    tags: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 50, description: "Every listed tag must be present. Case-insensitive." },
-  },
-} as const;
 
 const searchResultSchema = {
   type: "object",
@@ -299,7 +272,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
   const readySchema = {
     type: "object",
-    required: ["status", "version", "uptimeSeconds", "index", "models", "warmup", "metadata", "jobs"],
+    required: ["status", "version", "uptimeSeconds", "index", "models", "warmup", "metadata", "jobs", "grep"],
     properties: {
       status: { type: "string", enum: ["ready", "warming", "degraded"], description: "`degraded`: remote LLM mode with some model role no worker can serve, or a job waiting to try again: see `jobs.stuck`." },
       llm: {
@@ -378,6 +351,16 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
           },
         },
       },
+      grep: {
+        type: "object",
+        required: ["available", "version", "reason"],
+        description: "Whether `POST /grep` can run: rg is installed and takes every flag grep uses. It does not change `status`.",
+        properties: {
+          available: { type: "boolean" },
+          version: { type: "string", nullable: true, description: "`rg --version`'s first line." },
+          reason: { type: "string", nullable: true, description: "Why grep cannot run, when it cannot." },
+        },
+      },
     },
   } as const;
 
@@ -426,6 +409,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext): Pro
         // Always true: a sidecar on an unpatched SDK refuses to start. Stated so a caller can see it.
         sdk: { patched: true },
         jobs: { pending: ctx.jobs.pending, persistent: ctx.jobs.persistence().healthy, stuck },
+        grep: { available: ctx.grep.status.version !== null, version: ctx.grep.status.version, reason: ctx.grep.status.reason },
       };
       if (request.query.requireModels && !models.resident) {
         return reply.code(503).send(body);

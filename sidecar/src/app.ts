@@ -1,4 +1,4 @@
-import { SearchBusy, SearchGate } from "./search-gate.ts";
+import { Busy, SearchGate } from "./search-gate.ts";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { limitConnectionsPerSource, loggablePath, refuseAtBoundary, validRequestId } from "./boundary.ts";
@@ -9,6 +9,8 @@ import type { SidecarConfig } from "./config.ts";
 import { HttpError } from "./errors.ts";
 import { JobCancelled, JobPartial, JobQueue, type EmbedSummary, type JobResult, type JobRunContext, type JobScheduler, type JobStore, type ReindexRequest, type Job } from "./jobs.ts";
 import { MetadataIndex } from "./metadata.ts";
+import { GrepBusy, registerGrepRoute } from "./grep-route.ts";
+import type { Ripgrep, RipgrepStatus } from "./ripgrep.ts";
 import { registerRoutes } from "./routes.ts";
 import { documentSchema, errorSchema, jobSchema, metadataSchema, workerSchema } from "./schemas.ts";
 import type { QmdBackend } from "./store.ts";
@@ -29,8 +31,16 @@ export interface WarmupState {
   durationMs: number | null;
 }
 
+/** Grep's `rg`, whether it can run, and the gate greps wait at. */
+export interface GrepService {
+  rg: Ripgrep;
+  status: RipgrepStatus;
+  gate: SearchGate;
+}
+
 export interface AppContext {
   searchGate: SearchGate;
+  grep: GrepService;
   backend: QmdBackend;
   config: SidecarConfig;
   metadata: MetadataIndex;
@@ -47,7 +57,14 @@ export interface BuildAppOptions {
   scheduler?: JobScheduler;
   /** Where jobs persist. Without one they live in memory. */
   jobStore?: JobStore;
+  /** `rg` and what the startup probe found. Without it, grep answers 501. */
+  grep?: { rg: Ripgrep; status: RipgrepStatus };
 }
+
+const NO_RIPGREP: { rg: Ripgrep; status: RipgrepStatus } = {
+  rg: { run: () => Promise.reject(new Error("rg is not available")) },
+  status: { version: null, reason: "rg was not looked for" },
+};
 
 export type App = FastifyInstance & { ctx: AppContext };
 
@@ -111,6 +128,7 @@ export async function buildApp(options: BuildAppOptions): Promise<App> {
       onDeferred: (job, reason) => logDeferred(job, reason),
     }),
     searchGate: new SearchGate({ running: config.searchConcurrency, queued: config.searchQueue, maxWaitMs: config.searchMaxWaitMs }),
+    grep: { ...(options.grep ?? NO_RIPGREP), gate: new SearchGate({ running: config.grepConcurrency, queued: config.grepQueue, maxWaitMs: config.grepMaxWaitMs, busy: () => new GrepBusy() }) },
     startedAt: Date.now(),
     warmup: { requested: config.warmup, done: false, error: null, durationMs: null },
   };
@@ -217,7 +235,7 @@ export async function buildApp(options: BuildAppOptions): Promise<App> {
 
   app.setErrorHandler(async (error: FastifyError | Error, request, reply) => {
     if (error instanceof HttpError) {
-      if (error instanceof SearchBusy) reply.header("Retry-After", "2");
+      if (error instanceof Busy) reply.header("Retry-After", "2");
       await reply.code(error.statusCode).send({ error: error.code, message: error.message });
       return;
     }
@@ -243,6 +261,7 @@ export async function buildApp(options: BuildAppOptions): Promise<App> {
   });
 
   await registerRoutes(app, ctx);
+  await registerGrepRoute(app, ctx);
   return app;
 }
 

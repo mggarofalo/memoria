@@ -60,6 +60,14 @@ Everything is an environment variable, except that in remote LLM mode the worker
 | `MEMORIA_QMD_SEARCH_MAX_LIMIT` | `100` | Largest `limit` a search may ask for. |
 | `MEMORIA_QMD_FILTER_OVERFETCH` | `4` | A filtered search fetches `limit` times this many candidates. See [Metadata filters](#metadata-filters). |
 | `MEMORIA_QMD_FILTER_MAX_FETCH` | `200` | The most candidates a filtered search fetches. |
+| `MEMORIA_QMD_GREP_CONCURRENCY` | `2` | Greps run at once, each one `rg` on one thread. A gate of its own, so greps cannot starve search. See [Grep](#grep). |
+| `MEMORIA_QMD_GREP_QUEUE` | `8` | Greps that may wait. Past it, 503 `grep_busy` with `Retry-After`. |
+| `MEMORIA_QMD_GREP_MAX_WAIT_MS` | `5000` | Longest a grep waits for a slot before that 503. |
+| `MEMORIA_QMD_GREP_DEADLINE_MS` | `10000` | How long a grep may run, its stale check included. At the deadline `rg` is killed and the matches so far come back with `truncatedReason: "timeout"`; any not yet checked come back `stale: true`. At most 30000. |
+| `MEMORIA_QMD_GREP_MAX_MATCHES` | `1000` | Largest `maxMatches` a grep may ask for. The default is 100. |
+| `MEMORIA_QMD_GREP_MAX_PER_DOCUMENT` | `100` | Largest `maxPerDocument` a grep may ask for. The default is 10. |
+| `MEMORIA_QMD_GREP_MAX_RESPONSE_BYTES` | `1048576` | Matched text, context and paths one grep returns. Past it, `truncatedReason: "bytes"`. |
+| `MEMORIA_QMD_GREP_MAX_FILE_BYTES` | `33554432` | Files larger than this are not searched, and are counted in `documentsSkipped`. |
 | `MEMORIA_QMD_KEEP_WARM` | `1` | Disable the SDK's 5-minute idle model unload. |
 | `MEMORIA_QMD_WARMUP` | `1` | Load models at startup. |
 | `MEMORIA_QMD_LOG_LEVEL` | `info` | pino level. |
@@ -78,9 +86,10 @@ Every route except `/health` and `/openapi.json` requires `Authorization: Bearer
 |---|---|
 | `GET /health` | Liveness. No auth, no index access. |
 | `GET /openapi.json` | This contract. No auth. |
-| `GET /ready` | Index open, model residency, warmup state, pending jobs. `?requireModels=true` returns 503 until the models are loaded. |
+| `GET /ready` | Index open, model residency, warmup state, pending jobs, and whether grep can run. `?requireModels=true` returns 503 until the models are loaded. |
 | `GET /status` | QMD's index status. |
 | `POST /search` | Hybrid search. Either `query` (auto-expanded) or `searches` (typed `lex`/`vec`/`hyde` sub-queries), plus `intent`, `collections`, `limit`, `minScore`, `candidateLimit`, `rerank`, and frontmatter `filters`. |
+| `POST /grep` | Exact text or a regular expression, through ripgrep, over the documents the index holds in the named collections (or `allCollections: true`), narrowed by path globs and frontmatter `filters`. See [Grep](#grep). |
 | `GET /docs/{reference}` | One document by `collection/path`, `qmd://` URI or docid, with `:from` / `:from:count` line-range suffixes. |
 | `POST /docs:multiGet` | Several documents by glob and/or a list of references. Each selector resolves separately; results merge, one entry per file. |
 | `GET /collections` | Name, root, pattern, document counts, root context. |
@@ -140,6 +149,33 @@ POST /search
   "query": { "collections": ["claude-sessions"], "rerank": true, "filtered": true, "fetched": 40, "limit": 10 }
 }
 ```
+
+### Grep
+
+`POST /grep` finds what hybrid search cannot: `foo.bar(`, `ECONNRESET:`, a path fragment, a regular expression. QMD's `lex` search is BM25 over tokens, so punctuation and partial words are lost to it. Grep runs the real `rg` binary as a child process, so regex work stays off the event loop and a run can be killed. It searches the rendered, redacted documents only.
+
+```json
+POST /grep
+{ "pattern": "ECONNRESET:", "fixed": true, "collections": ["claude-sessions"], "filters": { "since": "2026-11-01" }, "context": 1 }
+```
+
+```json
+{
+  "matches": [
+    { "file": "claude-sessions/2026-11-27_ab12cd34.md", "collection": "claude-sessions", "path": "2026-11-27_ab12cd34.md",
+      "docid": "f6feba", "line": 812, "text": "Error: read ECONNRESET: socket hang up", "before": ["..."], "after": ["..."], "stale": false }
+  ],
+  "documentsSearched": 1834, "documentsMatched": 1, "documentsSkipped": 0,
+  "truncated": false, "truncatedReason": null, "tookMs": 412
+}
+```
+
+- **Which files.** The active documents the index holds in the collections named, never a walk of the folders, so every hit is a document `GET /docs` can serve and nothing else in a root is read. `collections` must be a non-empty list, or the request must say `allCollections: true`: an empty or missing list is a 400, never "all". Optional `paths` globs (the multi-get grammar) and `filters` narrow the list before `rg` reads anything. Documents run newest first, by frontmatter date and then path.
+- **The pointer.** `file:line` is the address: `GET /docs/{file}:{line}:{count}` reads around a match. `get` reads the index, not the file, so they agree only once the debounced scan after a write has run. Each matched file is hashed as QMD hashes it, as UTF-8 text, and compared with the index. On a mismatch, or when the deadline or the 256 MiB hash budget leaves it unchecked, the match comes back with `stale: true`. A file that two collections index (one root inside another) is searched once and named by the first of its documents, newest first.
+- **The engine.** `rg --engine default`, which never backtracks: backreferences and look-around are 400 `invalid_pattern`, and a pattern that compiles past 1 MB is 400 `pattern_too_complex`. A pattern is at most 1,024 characters, with no NUL or line break. `--no-config`, `--no-follow`, plain output and never `--json`, whose lines have no length limit.
+- **Limits.** A run stops at `maxMatches` (100, at most `MEMORIA_QMD_GREP_MAX_MATCHES`), at the response budget, or at the deadline, and answers 200 with what it found, `truncated: true` and `truncatedReason`. `maxPerDocument` (10) caps matches in one document without truncating. Lines longer than 400 bytes come back as rg's preview. Context is at most 3 lines each side. `filesOnly` returns each matching document's first match and no context.
+- **Without rg.** The sidecar checks at start that `rg` runs and takes every flag grep uses. If it does not, `POST /grep` answers 501 `grep_unavailable` and nothing else changes. `GET /ready` reports `grep.available`, the version and the reason. The image installs Debian's `ripgrep`; from a checkout, install it yourself.
+- **Logs.** One line per grep with counts, `truncatedReason` and time. Never the pattern or what it matched.
 
 ### Metadata filters
 
@@ -258,7 +294,7 @@ MEMORIA_QMD_WORKER_URL=... npm run bench:parity -- --db <index>   # in-process v
 npm run dev               # node src/main.ts against the local index
 ```
 
-Tests run on Node's built-in runner with native TypeScript type stripping, so there is no transpile step for `npm test`. `npm run build` emits `dist/` for the service.
+Tests run on Node's built-in runner with native TypeScript type stripping, so there is no transpile step for `npm test`. `npm run build` emits `dist/` for the service. The grep tests use the real `rg` on `PATH` when there is one and skip, saying so, when there is not; the sidecar's CI job installs it.
 
 Layout:
 
@@ -267,7 +303,7 @@ Layout:
 | `src/main.ts` | Process entry: config, open index, warm, listen, shutdown. |
 | `src/shutdown.ts` | The shutdown sequence and its time budget. |
 | `src/app.ts` | Builds the Fastify app: auth hook, error envelope, swagger, job runner. |
-| `src/routes.ts` | Every route and its JSON schema. |
+| `src/routes.ts` | Every route but grep, and its JSON schema. |
 | `src/store.ts` | The `QmdBackend` interface and the only import of `@tobilu/qmd`. |
 | `src/purge.ts` | What a deleted document leaves in the index, removed after every scan. |
 | `src/collection-roots.ts` | The root marker that tells a folder emptied by deletes from a mount that went away. |
@@ -277,6 +313,7 @@ Layout:
 | `src/ingest.ts` | Path validation, file writes and deletes for `/documents`. |
 | `src/secret-file.ts` | Reads a secret from `<NAME>_FILE`. Kept identical to the worker's copy by a test. |
 | `src/path-rules.ts` | The names a document path may use, on every platform. |
+| `src/grep-route.ts`, `src/grep.ts`, `src/grep-select.ts`, `src/grep-output.ts`, `src/ripgrep.ts` | `POST /grep`: the route, one run in batches with its limits and stale check, the files the index selects, the bounded reader of rg's output, and the `rg` process with its flags and startup check. |
 | `src/multi-get.ts` | Splits a multi-get into the separate calls QMD can read, and merges the results. |
 | `src/llm/` | Remote mode: `RemoteLlm`, the worker pool, the embedding farm, response validation and the rerank transport. Loaded only when `MEMORIA_QMD_LLM=remote`. |
 | `bench/` | The parity benchmark and its query set. |

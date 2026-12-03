@@ -31,6 +31,8 @@ export interface FakeDoc {
   body: string;
   title?: string;
   context?: string | null;
+  /** The index's hash of the file. Defaults to one derived from the path, which no file has. */
+  hash?: string;
 }
 
 export interface FakeCollection {
@@ -111,7 +113,7 @@ export class FakeBackend implements QmdBackend {
       displayPath,
       title: d.title ?? d.path,
       context: d.context ?? this.collections.find((c) => c.name === d.collection)?.context ?? null,
-      hash: docidFor(d.collection, d.path).repeat(4),
+      hash: d.hash ?? docidFor(d.collection, d.path).repeat(4),
       docid: docidFor(d.collection, d.path),
       collectionName: d.collection,
       modifiedAt: "2026-01-01T00:00:00.000Z",

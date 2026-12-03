@@ -4224,6 +4224,27 @@
           }
         }
       },
+      "SidecarGrepInfo": {
+        "required": [
+          "available",
+          "version",
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "SidecarIndexInfo": {
         "required": [
           "dbPath",
@@ -4430,6 +4451,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/SidecarSdkInfo"
+              }
+            ],
+            "nullable": true
+          },
+          "grep": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SidecarGrepInfo"
               }
             ],
             "nullable": true

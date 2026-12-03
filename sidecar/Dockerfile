@@ -40,10 +40,20 @@ ENV NODE_ENV=production \
     MEMORIA_QMD_LLM=remote \
     MEMORIA_QMD_LLM_FALLBACK=0
 
+# ripgrep for POST /grep: Debian's, so the image scan sees it. Its first layer, as it changes
+# least often.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ripgrep \
+ && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules node_modules/
 COPY --from=build /app/dist dist/
 COPY scripts/init-index.mjs scripts/snapshot-db.mjs scripts/
+
+# The sidecar's own startup check, run here so an rg that lacks a flag grep uses fails the
+# build rather than leaving grep off in production.
+RUN node -e "import('./dist/ripgrep.js').then(async (m) => { const s = await m.probeRipgrep(m.spawnRipgrep()); console.log(s.version ?? s.reason); if (s.version === null) process.exit(1); })"
 
 # A named volume mounted on one of these takes its ownership on first use, so the
 # non-root user can write to it. The service runs node alone, so the npm, npx and
