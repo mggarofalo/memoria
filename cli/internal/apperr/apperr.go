@@ -144,6 +144,7 @@ var statusClasses = map[int]statusClass{
 	http.StatusForbidden:           {KindForbidden, "forbidden", "this key lacks the scope or collection access the request needs"},
 	http.StatusNotFound:            {kind: KindNotFound, message: "not found"},
 	http.StatusTooManyRequests:     {kind: KindRateLimited, message: "rate limited"},
+	http.StatusNotImplemented:      {kind: KindGeneric, message: "the server cannot do this"},
 	http.StatusBadGateway:          {kind: KindUnavailable, message: "server unavailable"},
 	http.StatusServiceUnavailable:  {kind: KindUnavailable, message: "server unavailable"},
 	http.StatusGatewayTimeout:      {kind: KindUnavailable, message: "server unavailable"},

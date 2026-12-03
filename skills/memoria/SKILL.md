@@ -29,7 +29,7 @@ Use the MCP tools if they are available in this session. Otherwise use the `memo
 | Task | MCP tool | CLI |
 |---|---|---|
 | Search | `search` | `memoria query` |
-| Find exact text | `grep` | none yet: use the MCP tool |
+| Find exact text | `grep` | `memoria grep` |
 | Read one document | `get_document` | `memoria get` |
 | Read several | `get_documents` | `memoria multi-get` |
 | See what you can read | `list_collections` | `memoria collections` |
@@ -67,6 +67,17 @@ Never ask the user to paste a key, and never put one in a command. `memoria auth
 A reranked search takes a few seconds. For a quick look, or several searches in a row, skip the reranker with `--no-rerank` on the CLI, or `rerank: false` in MCP. It is faster and a little less precise.
 
 An empty result does not prove something never happened. Before saying so, try other words, remove the filters, and check that the collection you need is one you can read.
+
+## Grep for exact text
+
+Search finds by meaning, so it can miss an exact string. Use grep when you know the text: an error message, a code fragment such as `foo.bar(`, an identifier, a path. It reads every document in the collections you name, newest first, and returns lines.
+
+```sh
+memoria grep -F 'ECONNRESET:' --collection claude-sessions
+memoria grep -i 'retry(ing)? budget' --project Receipts --since 2026-01-01 -C 2
+```
+
+Each match is a `file` and a `line`, printed as `file:line: text`. Read around it with `get` and that line as the starting line. The pattern is a regular expression unless you pass `-F` (MCP: `fixed: true`), so escape `.`, `(` and `[` or use a literal. Backreferences and look-around are refused. A run that stops at its limit says so: narrow it with a collection, a project or a date rather than raising the limit. A match marked stale is in a document changed since the index last read it, so `get` may show other text at that line until the index catches up.
 
 ## Narrow with filters
 

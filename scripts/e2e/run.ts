@@ -15,6 +15,7 @@ import { operations } from "./ops.ts";
 import { migratePush } from "./migrate-push.ts";
 import { ingestConnection } from "./ingest-connection.ts";
 import { filters } from "./filters.ts";
+import { grep } from "./grep.ts";
 import { ingestRendered } from "./ingest-rendered.ts";
 import { ingestRaces } from "./ingest-races.ts";
 import { sourcesSync } from "./sources.ts";
@@ -69,6 +70,7 @@ async function runIngest(h: Harness): Promise<void> {
   await h.startApi();
   await ingest(h, admin);
   await filters(h, await keyMaker(h, admin)("filter-writer", ["ingest"]), await keyMaker(h, admin)("filter-reader", ["read"]));
+  await grep(h, await keyMaker(h, admin)("grep-writer", ["ingest"]), await keyMaker(h, admin)("grep-reader", ["read"]));
   await ingestRaces(h, keyMaker(h, admin));
   // These two steer or read the recording proxy between the API and the sidecar, which the deployed layout does not have.
   if (h.hasProxy) await ingestConnection(h, keyMaker(h, admin));

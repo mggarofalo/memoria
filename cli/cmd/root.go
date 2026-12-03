@@ -80,6 +80,7 @@ var commandFactories = []func(*app) *cobra.Command{
 	newSourcesCmd,
 	newMigrateCmd,
 	newQueryCmd,
+	newGrepCmd,
 	newGetCmd,
 	newMultiGetCmd,
 	newCollectionsCmd,
