@@ -57,6 +57,45 @@ public sealed class MemoriaTools(ScopedCorpus corpus, ICallerScope scope, IReque
 		});
 	}
 
+	[McpServerTool(Name = "grep", Title = "Find exact text", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
+	[Description(
+		"Find exact text or a regular expression in the record, like ripgrep. Use it for what search cannot match: an error string, "
+		+ "a code fragment such as `foo.bar(`, a path, an identifier. Use search to find by meaning. Each match has a `file` and a `line`: "
+		+ "pass them to get_document as reference and fromLine to read around it. Documents run newest first. Set fixed=true for a literal. "
+		+ "The regex engine never backtracks, so backreferences and look-around are refused. `truncated` means it stopped at a limit with more to find: "
+		+ "narrow it with collections, paths, project or since. `stale` means the file changed after the index last read it, so get_document may not show that line yet.")]
+	public Task<GrepResult> GrepAsync(
+		[Description("A regular expression (Rust syntax), or a literal with fixed=true. At most 1024 characters, one line.")] string pattern,
+		[Description("Match pattern as a literal string. Default false.")] bool? @fixed = null,
+		[Description("Ignore case. Default false.")] bool? ignoreCase = null,
+		[Description("Match whole words only. Default false.")] bool? word = null,
+		[Description("Collections to search. Omit for the default set; list_collections shows what exists.")] string[]? collections = null,
+		[Description("Globs over `collection/path` or `path`, such as `claude-sessions/2026-11*.md`; a document matching any is searched. Up to 10.")] string[]? paths = null,
+		[Description("Lines of context on each side of a match, 0 to 3. Default 0.")] int? context = null,
+		[Description("Return each matching document's first match only, without context: which documents match.")] bool? filesOnly = null,
+		[Description("Most matches to return, 1 to 1000. Default 100.")] int? maxMatches = null,
+		[Description("Most matches from one document, 1 to 100. Default 10.")] int? maxPerDocument = null,
+		[Description("Frontmatter filter: documents whose `project` is any of these.")] string[]? project = null,
+		[Description("Frontmatter filter: documents whose git branch is any of these.")] string[]? branch = null,
+		[Description("Frontmatter filter: only documents starting on or after this date (YYYY-MM-DD or ISO timestamp).")] string? since = null,
+		[Description("Frontmatter filter: only documents starting on or before this date.")] string? until = null,
+		[Description("Frontmatter filter: every listed tag must be present.")] string[]? tags = null,
+		CancellationToken cancellationToken = default)
+	{
+		audit.SetOperation("mcp.grep");
+		return Guarded(async () =>
+		{
+			GrepRequest input = new(pattern, @fixed, ignoreCase, word, collections, paths, new FrontmatterFilters(project, branch, since, until, tags), context, filesOnly, maxMatches, maxPerDocument);
+			SidecarGrepRequest? request = GrepRequestFactory.TryBuild(input, options.Value.Search, scope, out Dictionary<string, string[]> errors);
+			if (request is null)
+			{
+				throw Rejected(StatusCodes.Status400BadRequest, string.Join(" ", errors.Select(e => $"{e.Key}: {string.Join(" ", e.Value)}")));
+			}
+
+			return await corpus.GrepAsync(request, cancellationToken);
+		});
+	}
+
 	[McpServerTool(Name = "get_document", Title = "Get a document", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
 	[Description(
 		"Fetch one document by its `file` (collection/path.md) or six-character `docid` from a search hit. "

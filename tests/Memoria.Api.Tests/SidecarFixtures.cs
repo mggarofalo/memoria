@@ -65,6 +65,19 @@ public static class SidecarFixtures
 		}
 		""";
 
+	public const string GrepResponse = """
+		{
+		  "matches": [
+		    { "file": "claude-sessions/2026-11-20_a.md", "collection": "claude-sessions", "path": "2026-11-20_a.md", "docid": "f6feba", "line": 812,
+		      "text": "Error: read ECONNRESET: socket hang up", "before": ["retrying"], "after": [], "stale": false },
+		    { "file": "codex-sessions/2026-11-01_b.md", "collection": "codex-sessions", "path": "2026-11-01_b.md", "docid": "a1b2c3", "line": 3,
+		      "text": "ECONNRESET: again", "before": [], "after": [], "stale": true }
+		  ],
+		  "documentsSearched": 40, "documentsMatched": 2, "documentsSkipped": 1,
+		  "truncated": false, "truncatedReason": null, "tookMs": 31
+		}
+		""";
+
 	public const string Collections = """
 		{
 		  "collections": [

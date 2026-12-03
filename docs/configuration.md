@@ -20,6 +20,7 @@ never starts half-configured.
 | `GET /health` | Liveness. Anonymous. |
 | `GET /ready` | Readiness. Anonymous; see [Anonymous routes](#anonymous-routes). |
 | `GET /v1/search` | Search the corpus. |
+| `POST /v1/grep` | Find exact text or a regular expression. See [Grep](#grep). |
 | `GET /v1/docs/{id}` | Get one document. |
 | `POST /v1/docs:multiGet` | Get several documents. See [Batch selector limits](#batch-selector-limits). |
 | `GET /v1/collections` | List collections. |
@@ -63,7 +64,7 @@ never starts half-configured.
 | `MaxMultiGetBytes` | `16777216` | Total bytes of document bodies in one `POST /v1/docs:multiGet` response (16 MiB). The sidecar stops reading at this budget and lists the rest under `skipped`. At most 256 MiB. |
 | `RerankByDefault` | `true` | Full reranked hybrid search unless the caller passes `rerank=false`. Reranked queries were benchmarked as viable on a GPU host. |
 | `ExpandByDefault` | `false` | Let QMD's model expand a plain query into more lexical and semantic sub-queries unless the caller passes `expand=false`. Off, the query is searched as itself, lexically and by vector, with no expansion. See below. |
-| `DefaultCollections` | unset | Collections searched when the caller names none. Unset defers to QMD's default-included set. |
+| `DefaultCollections` | unset | Collections searched, and grepped, when the caller names none. Unset, search defers to QMD's default-included set and grep reads every collection. |
 
 **Expansion is off by default** because it measured as slower and no better. On a redacted copy of the real corpus with 61 known-item questions, expansion doubled median latency, from 1.7 s to 3.3 s, and added nothing to recall or MRR: recall at 5 was 0.707 with it and without it, and MRR 0.483 and 0.484. That comparison was run outside this repository, on a corpus that cannot be published. Measured again for this setting, on a copy of the real index through a worker on an RTX 5080: the 24 queries of `sidecar/bench/queries.json`, reranked, three times each with caches cleared, took a median of 2,796 ms expanded and 1,613 ms unexpanded. Unexpanded results were also steadier, with a top-10 overlap of 0.99 from run to run against 0.82 expanded, and the two overlapped 0.79, close to what expanded runs share with each other. Every unexpanded top hit was in the expanded top five. The 61 known-item questions behind the quality figures are not in this repository, so this run measured latency and agreement, not quality. `expand=true` on `GET /v1/search`, or `expand: true` on the MCP `search` tool, asks for it on one search.
 
@@ -78,7 +79,7 @@ Unexpanded, the API still sends the plain query, with `expand: false`, and the s
 
 The server runs stateless: no session ids, no server-to-client requests, so any
 number of Claude Code sessions on any machine share one endpoint without
-affinity. Tools: `search`, `get_document`, `get_documents`, `list_collections`,
+affinity. Tools: `search`, `grep`, `get_document`, `get_documents`, `list_collections`,
 `status`. They go through the same request factory and collection scope as the
 REST endpoints, so a tool call and a `curl` see identical defaults. The endpoint
 requires an API key with the `read` scope, and each tool call sees that key's
@@ -107,7 +108,7 @@ claude mcp add --transport http memoria http://<api-host>:8080/mcp \
 | `FailedAuth:PermitLimit` | `20` | Failed attempts one address may make per window. Past it, a credential from that address gets `429` and `Retry-After` with no database lookup until the window ends, unless its secret matches a key this process already knows. Requests that authenticate spend nothing. An IPv6 client is counted by its /64. |
 | `FailedAuth:Window` | `00:01:00` | Length of the fixed window. |
 | `FailedAuth:MaxTrackedAddresses` | `10000` | Addresses held in memory. A flood of distinct addresses can make the limiter forget an address early, never grow past this. |
-| `Audit:IncludeQueries` | `false` | Also record search queries and document references in the audit log. Queries can be as sensitive as the corpus, so this is off unless you opt in. Document content is never recorded. |
+| `Audit:IncludeQueries` | `false` | Also record search queries, grep patterns and document references in the audit log. Queries can be as sensitive as the corpus, so this is off unless you opt in. Document content is never recorded. |
 | `Audit:RetentionDays` | `90` | Days to keep audit records in the database. Zero or less keeps them forever. |
 | `Audit:MaxRowsPerKey` | `100000` | Records kept per key, newest first and within 10% or 1000 rows of the cap, whichever is less, so a burst from one key cannot grow the table without bound or evict another key's history. The evicted rows remain in the log stream. |
 
@@ -145,7 +146,7 @@ Scopes do not imply one another.
 
 | Scope | Allows |
 |---|---|
-| `read` | Search, documents, collections, status, and the MCP endpoint. |
+| `read` | Search, grep, documents, collections, status, and the MCP endpoint. |
 | `ingest` | The ingest routes: `/v1/documents`, `/v1/ingest/session` and `/v1/ingest/rendered`. |
 | `admin` | Key management, [operations](#operations) on the workers and the queue, restoring deleted content on ingest, and backend detail: the full `/ready` report, `unredactedCollections`, and how the backend failed. All-or-nothing: it acts on every collection, so a key with `admin` cannot list collections. See [admin keys bound to collections](#admin-keys-bound-to-collections). |
 
@@ -197,6 +198,10 @@ For a collection-scoped key:
   including ones QMD excludes from its default set. `Memoria:Search:DefaultCollections`
   does not apply. Naming a collection outside the list is `403`, whether or not it
   exists. Every hit is checked again on the way out.
+- **Grep** with no `collections` reads all of the key's collections, and naming one
+  outside the list is `403`, as for search. The sidecar is given the list and reads
+  only inside it, and every match is checked again on the way out. A key with no
+  collections gets an empty answer without asking the sidecar.
 - **`GET /v1/docs/{id}`** answers `404` for a reference that resolves outside the
   list, with the same body as a real miss. The list goes to the sidecar, which
   resolves the reference only inside it: nothing outside is matched, scanned or read.
@@ -243,6 +248,33 @@ References resolve the same way for every key: docid, `qmd://` URI, `collection/
 bare path, or path-boundary suffix, but not an arbitrary fragment. A miss returns no
 suggestions: producing them means comparing the reference with every path in the index,
 which blocks the sidecar.
+
+### Grep
+
+`POST /v1/grep` and the MCP `grep` tool run ripgrep in the sidecar over the indexed
+documents: the redacted Markdown the index holds, never raw transcripts. They find what
+search cannot, such as `foo.bar(`, `ECONNRESET:` or a path fragment. Documents run
+newest first. Each match carries `file` and `line`, so `GET /v1/docs/{file}?fromLine={line}`
+or `get_document` reads around it, and `stale` when the file changed after the index last
+read it, so that line may not be there yet. Every key gets these limits; the sidecar holds
+the rest, as `MEMORIA_QMD_GREP_*` settings in [its README](../sidecar/README.md#grep).
+
+| Limit | Value |
+|---|---|
+| Pattern | 1 to 1024 characters, with no NUL or line break. Rust regex syntax, or a literal with `fixed`. The engine never backtracks, so backreferences and look-around are refused with `400` `invalid_pattern`, and a pattern that compiles too large with `400` `pattern_too_complex`. |
+| `paths` | Globs over `collection/path` or `path`, by the [batch selector](#batch-selector-limits) rules, 10 per request. |
+| `collections` | 50 per request. |
+| `context` | 0 to 3 lines on each side. |
+| `maxMatches` | 1 to 1000. The sidecar's default is 100. |
+| `maxPerDocument` | 1 to 100. The sidecar's default is 10. |
+
+A run that stops early, at `maxMatches`, the response budget or the sidecar's deadline
+(10 s by default), still answers `200` with what it found, `truncated: true` and
+`truncatedReason`. When too many greps are running the answer is `503` with
+`Retry-After`, and search is not held up. A sidecar without a usable ripgrep answers
+`501` with code `grep_unavailable`. Each call is audited as `grep`, or `mcp.grep`, with
+the collections it read and the match count; the pattern only under
+`Audit:IncludeQueries`, and matched text never.
 
 ### Anonymous routes
 

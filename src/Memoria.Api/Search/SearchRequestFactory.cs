@@ -108,12 +108,12 @@ public static class SearchRequestFactory
 		return query.Length > MaxQueryLength ? $"The query may be at most {MaxQueryLength} characters." : null;
 	}
 
-	private static string? Trimmed(string? value)
+	internal static string? Trimmed(string? value)
 	{
 		return string.IsNullOrWhiteSpace(value) ? null : value;
 	}
 
-	private static IReadOnlyList<string>? NonEmpty(IReadOnlyList<string>? values)
+	internal static IReadOnlyList<string>? NonEmpty(IReadOnlyList<string>? values)
 	{
 		if (values is null)
 		{

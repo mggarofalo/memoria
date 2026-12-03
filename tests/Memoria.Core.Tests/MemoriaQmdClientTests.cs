@@ -74,6 +74,25 @@ public sealed class MemoriaQmdClientTests
 	}
 
 	[Fact]
+	public async Task Grep_PostsOnlyWhatIsSet_AndReadsAPartialResult()
+	{
+		(MemoriaQmdClient client, FakeHttpHandler handler) = Create();
+		handler.Respond(HttpStatusCode.OK, """
+			{ "matches": [{ "file": "c/a.md", "collection": "c", "path": "a.md", "docid": "f6feba", "line": 3, "text": "foo.bar(1)", "before": ["x"], "after": [], "stale": true }],
+			  "documentsSearched": 5, "documentsMatched": 1, "documentsSkipped": 0, "truncated": true, "truncatedReason": "timeout", "tookMs": 10000 }
+			""");
+
+		SidecarGrepResponse response = await client.GrepAsync(new SidecarGrepRequest { Pattern = "foo.bar(", Fixed = true, AllCollections = true });
+
+		FakeHttpHandler.RecordedRequest request = Assert.Single(handler.Requests);
+		Assert.Equal(new Uri(BaseAddress, "grep"), request.Uri);
+		Assert.Equal("""{"pattern":"foo.bar(","fixed":true,"allCollections":true}""", request.Body);
+		SidecarGrepMatch match = Assert.Single(response.Matches);
+		Assert.Equal(("c/a.md", 3, true, "x"), (match.File, match.Line, match.Stale, match.Before[0]));
+		Assert.Equal((true, "timeout"), (response.Truncated, response.TruncatedReason));
+	}
+
+	[Fact]
 	public async Task MultiGet_ResolvesColonPathAgainstBaseAddress()
 	{
 		(MemoriaQmdClient client, FakeHttpHandler handler) = Create();

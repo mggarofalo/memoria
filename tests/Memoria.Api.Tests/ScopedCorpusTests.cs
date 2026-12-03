@@ -52,6 +52,7 @@ public sealed class ScopedCorpusTests
 		await Assert.ThrowsAsync<ArgumentNullException>(() => corpus.SearchAsync(null!, CancellationToken.None));
 		await Assert.ThrowsAsync<ArgumentNullException>(() => corpus.GetDocumentAsync("mine/a.md", null!, CancellationToken.None));
 		await Assert.ThrowsAsync<ArgumentNullException>(() => corpus.MultiGetAsync(null!, CancellationToken.None));
+		await Assert.ThrowsAsync<ArgumentNullException>(() => corpus.GrepAsync(null!, CancellationToken.None));
 		Assert.Empty(audit.Queries);
 	}
 
@@ -102,6 +103,58 @@ public sealed class ScopedCorpusTests
 		Assert.Equal(1, result.Query.Fetched);
 		Assert.Equal([Mine], result.Query.Collections);
 		Assert.Equal(([Mine], 1), audit.Result);
+	}
+
+	// --- grep -----------------------------------------------------------------------------------------------------
+
+	private static SidecarGrepMatch Match(string collection, string file)
+	{
+		return new SidecarGrepMatch(file, collection, "a.md", "d1", 3, "line", [], [], false);
+	}
+
+	[Fact]
+	public async Task Grep_ByACallerWhoReadsNothing_ReachesNoSidecar_AndAuditsThePatternAndZeroResults()
+	{
+		Sidecar sidecar = new();
+		RecordingAudit audit = new();
+
+		GrepResult result = await Corpus(sidecar, [], audit).GrepAsync(new SidecarGrepRequest { Pattern = "secret", Collections = [] }, CancellationToken.None);
+
+		Assert.Equal(0, sidecar.Calls);
+		Assert.Empty(result.Matches);
+		Assert.False(result.Truncated);
+		Assert.Equal(["secret"], audit.Queries);
+		Assert.Equal(([], 0), audit.Result);
+	}
+
+	[Fact]
+	public async Task Grep_DropsAMatchOutsideTheScope_AndCountsOnlyTheDocumentsItKept()
+	{
+		Sidecar sidecar = new()
+		{
+			Grep = new SidecarGrepResponse([Match(Mine, "mine/a.md"), Match(Mine, "theirs/secret.md"), Match(Theirs, "mine/b.md"), Match(Mine, "mine/a.md")], 9, 3, 0, true, "max_matches", 4),
+		};
+		RecordingAudit audit = new();
+
+		GrepResult result = await Corpus(sidecar, [Mine], audit).GrepAsync(new SidecarGrepRequest { Pattern = "x", Collections = [Mine] }, CancellationToken.None);
+
+		Assert.Equal(["mine/a.md", "mine/a.md"], result.Matches.Select(m => m.File));
+		Assert.Equal(1, result.DocumentsMatched);
+		Assert.Equal((9, true, "max_matches"), (result.DocumentsSearched, result.Truncated, result.TruncatedReason));
+		Assert.Equal(([Mine], 2), audit.Result);
+	}
+
+	[Fact]
+	public async Task Grep_ForAnUnscopedCaller_AuditsTheCollectionsItFoundMatchesIn()
+	{
+		Sidecar sidecar = new() { Grep = new SidecarGrepResponse([Match(Mine, "mine/a.md"), Match(Theirs, "theirs/b.md")], 2, 2, 0, false, null, 1) };
+		RecordingAudit audit = new();
+
+		GrepResult result = await Corpus(sidecar, null, audit).GrepAsync(new SidecarGrepRequest { Pattern = "x", AllCollections = true }, CancellationToken.None);
+
+		Assert.Equal(2, result.Matches.Count);
+		Assert.Null(result.TruncatedReason);
+		Assert.Equal(([Mine, Theirs], 2), audit.Result);
 	}
 
 	// --- one document -------------------------------------------------------------------------------------------
@@ -297,7 +350,7 @@ public sealed class ScopedCorpusTests
 		}
 	}
 
-	/// <summary>Answers the five reads <see cref="ScopedCorpus"/> makes; anything else is a test bug.</summary>
+	/// <summary>Answers the six reads <see cref="ScopedCorpus"/> makes; anything else is a test bug.</summary>
 	private sealed class Sidecar : IMemoriaQmdClient
 	{
 		public int Calls { get; private set; }
@@ -313,6 +366,8 @@ public sealed class ScopedCorpusTests
 		public SidecarMultiGetRequest? LastMultiGet { get; private set; }
 
 		public SidecarStatus Status { get; init; } = new(0, 0, false, []);
+
+		public SidecarGrepResponse Grep { get; init; } = new([], 0, 0, 0, false, null, 0);
 
 		public Task<SidecarSearchResponse> SearchAsync(SidecarSearchRequest request, CancellationToken cancellationToken = default)
 		{
@@ -331,6 +386,12 @@ public sealed class ScopedCorpusTests
 			Calls++;
 			LastMultiGet = request;
 			return Task.FromResult(MultiGet);
+		}
+
+		public Task<SidecarGrepResponse> GrepAsync(SidecarGrepRequest request, CancellationToken cancellationToken = default)
+		{
+			Calls++;
+			return Task.FromResult(Grep);
 		}
 
 		public Task<SidecarStatus> GetStatusAsync(CancellationToken cancellationToken = default)

@@ -52,6 +52,36 @@ public sealed class ScopedCorpus(IMemoriaQmdClient sidecar, ICallerScope scope, 
 	}
 
 	/// <summary>
+	/// Grep within the collections <see cref="GrepRequestFactory"/> resolved for this caller. A caller
+	/// who may read nothing gets an empty answer, and the sidecar is never asked. Each match is checked
+	/// again on the way out. The pattern is the query for the audit record; matched text never is.
+	/// </summary>
+	public async Task<GrepResult> GrepAsync(SidecarGrepRequest request, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(request);
+		audit.SetQuery(request.Pattern);
+		if (ReadsNothing || request.Collections is { Count: 0 })
+		{
+			audit.SetResult([], 0);
+			return new GrepResult([], 0, 0, 0, false, null, 0);
+		}
+
+		SidecarGrepResponse response = await sidecar.GrepAsync(request, cancellationToken);
+		GrepMatch[] matches = response.Matches.Where(match => scope.Allows(match.Collection) && scope.AllowsFile(match.File)).Select(ContractMapping.ToContract).ToArray();
+		IEnumerable<string> searched = request.Collections ?? matches.Select(static match => match.Collection);
+		audit.SetResult(searched.Where(scope.Allows), matches.Length);
+		string? reason = response.TruncatedReason is { } given && GrepTruncation.All.Contains(given) ? given : null;
+		return new GrepResult(
+			matches,
+			response.DocumentsSearched,
+			matches.Select(static match => match.File).Distinct(StringComparer.Ordinal).Count(),
+			response.DocumentsSkipped,
+			response.Truncated,
+			response.Truncated ? reason : null,
+			response.TookMs);
+	}
+
+	/// <summary>
 	/// The document, or null when it is outside the scope. For a scoped caller a
 	/// sidecar miss is null too, so an out-of-scope document and a missing one
 	/// are indistinguishable.

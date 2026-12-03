@@ -149,8 +149,9 @@ public sealed partial class MemoriaExceptionHandler(IProblemDetailsService probl
 	/// Client mistakes the sidecar caught (400, 404, 409, 413) pass through with
 	/// their status. A 401 or 403 means Memoria's own shared secret is wrong,
 	/// which is a deployment fault, not the caller's: 502. Transport failures
-	/// are 503 (unreachable) or 504 (timed out). Anything else from the sidecar
-	/// is 502.
+	/// are 503 (unreachable) or 504 (timed out). A 501 says this sidecar cannot
+	/// do what was asked, such as grep without rg, and passes through. Anything
+	/// else from the sidecar is 502.
 	/// </summary>
 	internal static (int Status, string Title) Map(SidecarException exception)
 	{
@@ -162,6 +163,7 @@ public sealed partial class MemoriaExceptionHandler(IProblemDetailsService probl
 			HttpStatusCode.NotFound => (StatusCodes.Status404NotFound, "Not found"),
 			HttpStatusCode.Conflict => (StatusCodes.Status409Conflict, "Conflict"),
 			HttpStatusCode.RequestEntityTooLarge => (StatusCodes.Status413PayloadTooLarge, "Payload too large"),
+			HttpStatusCode.NotImplemented => (StatusCodes.Status501NotImplemented, "Search backend cannot do this"),
 			HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => (StatusCodes.Status502BadGateway, "Search backend rejected Memoria's credentials"),
 			HttpStatusCode.ServiceUnavailable when exception.RetryAfter is not null => (StatusCodes.Status503ServiceUnavailable, "Search backend busy"),
 			HttpStatusCode.ServiceUnavailable => (StatusCodes.Status503ServiceUnavailable, "Search backend not ready"),

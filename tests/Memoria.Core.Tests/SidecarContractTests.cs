@@ -25,6 +25,7 @@ public sealed class SidecarContractTests
 		{ "post", "/search" },
 		{ "get", "/docs/{reference}" },
 		{ "post", "/docs:multiGet" },
+		{ "post", "/grep" },
 		{ "get", "/collections" },
 		{ "post", "/documents" },
 		{ "post", "/reindex" },
@@ -68,6 +69,7 @@ public sealed class SidecarContractTests
 		{ "post", "/search", "200", typeof(SidecarSearchResponse) },
 		{ "get", "/docs/{reference}", "200", typeof(SidecarDocument) },
 		{ "post", "/docs:multiGet", "200", typeof(SidecarMultiGetResponse) },
+		{ "post", "/grep", "200", typeof(SidecarGrepResponse) },
 		{ "get", "/collections", "200", typeof(SidecarCollectionsResponse) },
 		{ "post", "/documents", "202", typeof(SidecarIngestResponse) },
 		{ "post", "/reindex", "202", typeof(SidecarJobResponse) },
@@ -100,6 +102,7 @@ public sealed class SidecarContractTests
 	{
 		{ "post", "/search", typeof(SidecarSearchRequest) },
 		{ "post", "/docs:multiGet", typeof(SidecarMultiGetRequest) },
+		{ "post", "/grep", typeof(SidecarGrepRequest) },
 		{ "post", "/documents", typeof(SidecarIngestRequest) },
 		{ "post", "/reindex", typeof(SidecarReindexRequest) },
 	};
