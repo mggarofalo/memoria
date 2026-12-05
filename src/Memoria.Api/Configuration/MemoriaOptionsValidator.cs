@@ -111,6 +111,8 @@ public sealed class MemoriaOptionsValidator : IValidateOptions<MemoriaOptions>
 	{
 		Require(rateLimit.PermitLimit >= 1, "Memoria:Auth:RateLimit:PermitLimit must be at least 1.", failures);
 		Require(rateLimit.Window > TimeSpan.Zero, "Memoria:Auth:RateLimit:Window must be positive.", failures);
+		Require(rateLimit.Ingest.PermitLimit >= 1, "Memoria:Auth:RateLimit:Ingest:PermitLimit must be at least 1.", failures);
+		Require(rateLimit.Ingest.Window > TimeSpan.Zero, "Memoria:Auth:RateLimit:Ingest:Window must be positive.", failures);
 	}
 
 	private static void Require(bool condition, string failure, List<string> failures)

@@ -19,7 +19,7 @@ memoria auth login --api-url <server>
 ## Before you start
 
 - **A target must be empty when it is first opened.** The server checks this only the first time ingest uses a collection, so point `push` only at a target meant for this migration.
-- **The rate limit sets the speed.** A key's default is 120 requests a minute, about 2 documents a second, so 5,000 documents take about 42 minutes. A re-run or a `verify` costs one request a document too. An operator can raise `Memoria:Auth:RateLimit:PermitLimit` for the migration.
+- **The server sets the speed.** Pushing uses a key's ingest limit, 1,200 requests a minute by default, separate from the 120 a minute its searches and MCP calls get, so a migration does not stop the same device's searches, or the reverse. Each document costs one request, and a re-run or a `verify` one more each for its status check. In practice the server's ingest concurrency limits pace a push more often than the rate limit: they answer `503` `ingest_busy` with `Retry-After`, and `push` waits. An operator can change the limit with `Memoria:Auth:RateLimit:Ingest:PermitLimit`.
 - **Nothing can be sent until you say so.** `push` without `--apply` and `cutover` without `--apply` only show what they would do.
 
 ## The desktop

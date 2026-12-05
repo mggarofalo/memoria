@@ -147,13 +147,31 @@ public sealed class FailedAuthOptions
 	public int MaxTrackedAddresses { get; set; } = 10_000;
 }
 
-/// <summary>Per-key request limits. Requests without a key are not limited here; they cannot reach the corpus.</summary>
+/// <summary>
+/// Per-key request limits. Requests without a key are not limited here; they cannot reach the corpus. The top-level
+/// limit covers every route but the ingest routes, which have their own budget in <see cref="Ingest"/>.
+/// </summary>
 public sealed class RateLimitOptions
 {
 	public bool Enabled { get; set; } = true;
 
-	/// <summary>Requests one key may make per <see cref="Window"/>.</summary>
+	/// <summary>Requests one key may make per <see cref="Window"/> to routes other than ingest.</summary>
 	public int PermitLimit { get; set; } = 120;
+
+	public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
+
+	/// <summary>The budget a key with the <c>ingest</c> scope spends on the ingest routes, apart from the one above.</summary>
+	public IngestRateLimitOptions Ingest { get; set; } = new();
+}
+
+/// <summary>
+/// Per-key limit on the ingest routes. Generous, because a device draining a backlog makes one request a document and
+/// one status check each; the concurrency caps and their <c>ingest_busy</c> answers are what protect the server.
+/// </summary>
+public sealed class IngestRateLimitOptions
+{
+	/// <summary>Ingest requests one key may make per <see cref="Window"/>.</summary>
+	public int PermitLimit { get; set; } = 1200;
 
 	public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
 }

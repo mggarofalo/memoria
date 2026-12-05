@@ -97,6 +97,7 @@ function prepare(): void {
     container_name: sc-backup-api
     environment:
       Memoria__Auth__RateLimit__PermitLimit: "100000"
+      Memoria__Auth__RateLimit__Ingest__PermitLimit: "100000"
       Memoria__Ingest__MinReindexInterval: "00:00:00"
     ports: !override
       - "127.0.0.1:${PORT}:8080"

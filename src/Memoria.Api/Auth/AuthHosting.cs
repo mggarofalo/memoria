@@ -3,10 +3,8 @@ using Memoria.Api.Configuration;
 using Memoria.Api.Http;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
-using Microsoft.Net.Http.Headers;
 
 namespace Memoria.Api.Auth;
 
@@ -51,8 +49,8 @@ public static partial class AuthHosting
 		services.AddRateLimiter(options =>
 		{
 			options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-			options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context => Partition(context, auth.RateLimit));
-			options.OnRejected = WriteRejectionAsync;
+			options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context => KeyRateLimits.Partition(context, auth.RateLimit));
+			options.OnRejected = KeyRateLimits.WriteRejectionAsync;
 		});
 
 		return services;
@@ -148,48 +146,6 @@ public static partial class AuthHosting
 		}
 
 		LogDisabledOnNetwork(logger, listed);
-	}
-
-	/// <summary>Partitions on the key id, so limits survive a reverse proxy that makes every caller the same IP.</summary>
-	private static RateLimitPartition<string> Partition(HttpContext context, RateLimitOptions limits)
-	{
-		string? keyId = context.User.FindFirst(MemoriaClaims.KeyId)?.Value;
-		if (!limits.Enabled || keyId is null)
-		{
-			// Stryker disable once String : a partition with no limiter is never looked up by its key.
-			return RateLimitPartition.GetNoLimiter(string.Empty);
-		}
-
-		return RateLimitPartition.GetFixedWindowLimiter(keyId, _ => new FixedWindowRateLimiterOptions
-		{
-			PermitLimit = limits.PermitLimit,
-			Window = limits.Window,
-			QueueLimit = 0,
-			// Stryker disable once Boolean : the partitioned limiter refills its partitions on its own timer either way.
-			AutoReplenishment = true,
-		});
-	}
-
-	private static async ValueTask WriteRejectionAsync(OnRejectedContext context, CancellationToken cancellationToken)
-	{
-		HttpContext http = context.HttpContext;
-		if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out TimeSpan retryAfter))
-		{
-			http.Response.Headers[HeaderNames.RetryAfter] = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
-		}
-
-		http.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-		await http.RequestServices.GetRequiredService<IProblemDetailsService>().WriteAsync(new ProblemDetailsContext
-		{
-			HttpContext = http,
-			ProblemDetails = new ProblemDetails
-			{
-				Status = StatusCodes.Status429TooManyRequests,
-				Title = "Too many requests",
-				Detail = "This API key exceeded its rate limit; retry after the interval in Retry-After.",
-				Extensions = { ["code"] = "rate_limited" },
-			},
-		});
 	}
 
 	[LoggerMessage(EventId = 3200, Level = LogLevel.Warning, Message = "AUTHENTICATION IS DISABLED (Memoria:Auth:Mode = Disabled). Every caller can read every collection. Use this only for development; never expose this host.")]

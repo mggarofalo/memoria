@@ -46,6 +46,8 @@ public sealed class MemoriaOptionsValidatorTests
 		{ "Auth:FailedAuth:MaxTrackedAddresses", static o => o.Auth.FailedAuth.MaxTrackedAddresses = 1 },
 		{ "Auth:RateLimit:PermitLimit", static o => o.Auth.RateLimit.PermitLimit = 0 },
 		{ "Auth:RateLimit:Window", static o => o.Auth.RateLimit.Window = TimeSpan.Zero },
+		{ "Auth:RateLimit:Ingest:PermitLimit", static o => o.Auth.RateLimit.Ingest.PermitLimit = 0 },
+		{ "Auth:RateLimit:Ingest:Window", static o => o.Auth.RateLimit.Ingest.Window = TimeSpan.Zero },
 		{ "Auth:Audit:MaxRowsPerKey", static o => o.Auth.Audit.MaxRowsPerKey = 0 },
 		{ "Ingest:MaxConcurrentLargeDocuments", static o => o.Ingest.MaxConcurrentLargeDocuments = 0 },
 		{ "Ingest:MaxConcurrentLargeUploads", static o => o.Ingest.MaxConcurrentLargeUploads = 0 },

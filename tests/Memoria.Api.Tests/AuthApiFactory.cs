@@ -24,6 +24,7 @@ public sealed class AuthApiFactory : MemoriaApiFactory
 
 		builder.UseSetting("Memoria:Auth:DatabasePath", DatabasePath);
 		builder.UseSetting("Memoria:Auth:RateLimit:PermitLimit", "100000");
+		builder.UseSetting("Memoria:Auth:RateLimit:Ingest:PermitLimit", "100000");
 		builder.UseSetting("Memoria:Auth:FailedAuth:PermitLimit", "100000");
 	}
 
