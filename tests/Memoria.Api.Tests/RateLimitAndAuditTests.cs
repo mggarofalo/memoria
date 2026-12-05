@@ -114,6 +114,91 @@ public sealed class RateLimitTests(AuthApiFactory factory) : IClassFixture<AuthA
 		Assert.Equal(20, (await factory.ReadAuditAsync()).Count(r => r.KeyId == record.Id));
 	}
 
+	private WebApplicationFactory<Program> LimitedPerGroup(string readPermits, string ingestPermits)
+	{
+		return factory.WithWebHostBuilder(builder =>
+		{
+			builder.UseSetting("Memoria:Auth:RateLimit:PermitLimit", readPermits);
+			builder.UseSetting("Memoria:Auth:RateLimit:Window", "01:00:00");
+			builder.UseSetting("Memoria:Auth:RateLimit:Ingest:PermitLimit", ingestPermits);
+			builder.UseSetting("Memoria:Auth:RateLimit:Ingest:Window", "01:00:00");
+		});
+	}
+
+	/// <summary>A status check: cheap, and refused for its missing path after the limiter has already counted it.</summary>
+	private const string IngestStatus = "/v1/ingest/rendered?collection=claude-sessions";
+
+	[Fact]
+	public async Task Ingest_HasItsOwnBucket_SoReadsAndIngestDoNotStarveEachOther()
+	{
+		factory.Sidecar.On("GET", "/collections", HttpStatusCode.OK, SidecarFixtures.Collections);
+		(_, string token) = await factory.IssueAsync([MemoriaScopes.Read, MemoriaScopes.Ingest], ["claude-sessions"]);
+		using WebApplicationFactory<Program> limited = LimitedPerGroup(readPermits: "1", ingestPermits: "2");
+		HttpClient client = AuthApiFactory.Authorized(limited.CreateClient(), token);
+
+		Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/v1/collections")).StatusCode);
+		Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync("/v1/collections")).StatusCode);
+		Assert.Equal(HttpStatusCode.TooManyRequests, (await client.PostAsync("/mcp", new StringContent("{}", System.Text.Encoding.UTF8, "application/json"))).StatusCode);
+
+		Assert.NotEqual(HttpStatusCode.TooManyRequests, (await client.GetAsync(IngestStatus)).StatusCode);
+		Assert.NotEqual(HttpStatusCode.TooManyRequests, (await client.GetAsync(IngestStatus)).StatusCode);
+		HttpResponseMessage rejected = await client.GetAsync(IngestStatus);
+
+		Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+		Assert.True(rejected.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+		Assert.Contains("rate_limited", await rejected.Content.ReadAsStringAsync());
+	}
+
+	[Fact]
+	public async Task AnExhaustedIngestBucket_LeavesReadsAlone()
+	{
+		factory.Sidecar.On("GET", "/collections", HttpStatusCode.OK, SidecarFixtures.Collections);
+		(_, string token) = await factory.IssueAsync([MemoriaScopes.Read, MemoriaScopes.Ingest], ["claude-sessions"]);
+		using WebApplicationFactory<Program> limited = LimitedPerGroup(readPermits: "1", ingestPermits: "1");
+		HttpClient client = AuthApiFactory.Authorized(limited.CreateClient(), token);
+
+		Assert.NotEqual(HttpStatusCode.TooManyRequests, (await client.GetAsync(IngestStatus)).StatusCode);
+		Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync(IngestStatus)).StatusCode);
+
+		Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/v1/collections")).StatusCode);
+	}
+
+	[Fact]
+	public async Task AKeyWithoutIngest_HammeringIngestRoutes_SpendsItsDefaultBucket()
+	{
+		factory.Sidecar.On("GET", "/collections", HttpStatusCode.OK, SidecarFixtures.Collections);
+		(ApiKeyRecord record, string token) = await factory.IssueAsync([MemoriaScopes.Read], ["claude-sessions"]);
+		using WebApplicationFactory<Program> limited = LimitedPerGroup(readPermits: "3", ingestPermits: "1000");
+		HttpClient client = AuthApiFactory.Authorized(limited.CreateClient(), token);
+		List<HttpStatusCode> statuses = [];
+
+		for (int i = 0; i < 6; i++)
+		{
+			statuses.Add((await client.GetAsync(IngestStatus)).StatusCode);
+		}
+
+		Assert.Equal([.. Enumerable.Repeat(HttpStatusCode.Forbidden, 3), .. Enumerable.Repeat(HttpStatusCode.TooManyRequests, 3)], statuses);
+		Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync("/v1/collections")).StatusCode);
+		Assert.Equal(7, (await factory.ReadAuditAsync()).Count(r => r.KeyId == record.Id));
+	}
+
+	[Fact]
+	public async Task TurningLimitsOff_AlsoLiftsTheIngestBucket()
+	{
+		(_, string token) = await factory.IssueAsync([MemoriaScopes.Ingest], ["claude-sessions"]);
+		using WebApplicationFactory<Program> unlimited = factory.WithWebHostBuilder(builder =>
+		{
+			builder.UseSetting("Memoria:Auth:RateLimit:Enabled", "false");
+			builder.UseSetting("Memoria:Auth:RateLimit:Ingest:PermitLimit", "1");
+		});
+		HttpClient client = AuthApiFactory.Authorized(unlimited.CreateClient(), token);
+
+		for (int i = 0; i < 3; i++)
+		{
+			Assert.NotEqual(HttpStatusCode.TooManyRequests, (await client.GetAsync(IngestStatus)).StatusCode);
+		}
+	}
+
 	[Fact]
 	public async Task AnonymousRoutes_AreNotLimited()
 	{
