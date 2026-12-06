@@ -276,7 +276,8 @@ test("docs say what the code does now, not what is planned or in progress", () =
   ];
   const files = execFileSync("git", ["ls-files", "*.md"], { cwd: REPO_ROOT, encoding: "utf8" })
     .split("\n")
-    .filter((f) => f !== "" && !f.includes("Sessions/Fixtures/"));
+    // .agents/ holds the OpenSpec skills `openspec init` generates; they are not hand-edited, so they are not docs.
+    .filter((f) => f !== "" && !f.includes("Sessions/Fixtures/") && !f.startsWith(".agents/"));
   assert.ok(files.length > 10, "found the docs");
   const found = files.flatMap((file) =>
     read(file)
