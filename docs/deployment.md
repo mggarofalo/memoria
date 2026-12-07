@@ -80,11 +80,18 @@ Windows 10 Creators Update or newer, according to nssm.cc, which recommends
 2.24-101 or later. The script warns about 2.24. `winget install NSSM.NSSM` installs
 2.24-101 (checked 2026-11-13).
 
-**macOS.** `worker/scripts/install-launchd.sh` writes the token to a mode 600 file
-in a mode 700 directory, and the plist (also mode 600) holds the path. The agent
-runs as you, so there is no privilege boundary to design around. Its `ProcessType`
-is `Standard`, because `Background` throttles CPU and I/O and reranking is on the
-interactive search path. launchd does not rotate logs.
+**macOS.** `worker/scripts/install-launchd.sh`, run with `sudo`, installs a launchd
+daemon, `com.memoria.worker`, in `/Library/LaunchDaemons`. It starts at boot and keeps
+running with nobody logged in, but runs as the `--user` you name, as the Colima daemon
+does, so there is no privilege boundary to design around. The token goes to a mode 600
+file in a mode 700 directory in that user's home, written by the user, not root, and
+the plist (root's, mode 644, as launchd requires) holds only the path. Its
+`ProcessType` is `Standard`, because `Background` throttles CPU and I/O and reranking
+is on the interactive search path. launchd does not rotate logs. Metal needs no login
+session: `llama-server` started from launchd's System domain, with nobody at the
+console, offloaded every layer to the GPU. Earlier versions of the script installed a
+LaunchAgent, which runs only while you are logged in; the install stops and removes
+it.
 
 ### Confirmed on a real install
 
@@ -114,7 +121,9 @@ an RTX 5080: NSSM 2.24-101 from `winget`, llama.cpp b12360 (CUDA 13.5) under
 On 2026-12-01 the worker was installed with `install-launchd.sh` on a Mac mini with
 an M4 Pro, Homebrew's llama.cpp on Metal, bound to loopback. `launchctl bootstrap`
 loaded the mode 600 plist, the worker read its token from the mode 600 file, and the
-smoke script passed 8 of 8 against the agent. On `launchctl bootout` the worker logged
+smoke script passed 8 of 8 against the agent. (That was the LaunchAgent the script
+installed then; it stopped when the user logged out, and search fell back to BM25.
+The script now installs a daemon, which has not yet been run on the Mac.) On `launchctl bootout` the worker logged
 SIGTERM and every `llama-server` exited within about 5 s.
 
 ### Not confirmed
@@ -493,12 +502,12 @@ tailnet clients ── tailscale serve (HTTPS) ── 127.0.0.1:8080
   Memoria.Api ── memoria-qmd    deploy/compose.yaml, unchanged            │
   ─────────────────────│───────────────────────────────────────────────────┘
                        │  http://192.168.5.2:8383, the Mac's loopback seen from the VM
-  memoria-worker  launchd agent, bound to 127.0.0.1, llama-server on Metal
+  memoria-worker  launchd daemon, bound to 127.0.0.1, llama-server on Metal
 ```
 
 **The VM.** `deploy/macos/install-colima-daemon.sh` writes a launchd daemon, `com.memoria.colima`, that starts a Colima profile of its own, `memoria`, at boot. Any other Colima profile on the Mac, `default` included, is left alone. Point compose at the profile's socket, `unix://$HOME/.colima/memoria/docker.sock`, and never at an inherited `DOCKER_HOST`. Compose itself is unchanged: `deploy/macos/env.example` holds the values for this layout.
 
-**The worker.** `worker/scripts/install-launchd.sh` installs it as a user agent bound to `127.0.0.1`. Inside a Colima VM the Mac's loopback is `192.168.5.2` (`host.docker.internal`), so the sidecar's worker list names `http://192.168.5.2:8383`. A request from the VM reached the worker on that address: 401 without the token, 200 with it. Traffic to the worker never leaves the Mac, so no tunnel is needed.
+**The worker.** `sudo worker/scripts/install-launchd.sh --user "$USER"` installs it as a launchd daemon, running as you, bound to `127.0.0.1`. Inside a Colima VM the Mac's loopback is `192.168.5.2` (`host.docker.internal`), so the sidecar's worker list names `http://192.168.5.2:8383`. A request from the VM reached the worker on that address: 401 without the token, 200 with it. Traffic to the worker never leaves the Mac, so no tunnel is needed.
 
 **macOS has one loopback address.** Only `127.0.0.1` is configured on `lo0`; `127.0.0.2` and the rest of `127.0.0.0/8` do not answer until you add them with `ifconfig lo0 alias`, which does not survive a reboot. Bind the worker to `127.0.0.1`, not to an address of its own.
 
@@ -510,7 +519,7 @@ tailnet clients ── tailscale serve (HTTPS) ── 127.0.0.1:8080
 
 **Backups.** `deploy/macos/backup-sftp.yaml` puts the restic repository on a NAS over SFTP, and `deploy/macos/backup.sh` runs one backup, for a nightly host job: `MEMORIA_ENV_FILE=~/.config/memoria/.env deploy/macos/backup.sh`, adding `--check` once a week. A first run with `--check` took 14 s. A restore is the [usual one](#restore), with `-f deploy/macos/backup-sftp.yaml` added.
 
-**After a reboot.** The Colima daemon starts the VM with nobody logged in, and both containers come back on their restart policy. The worker is a LaunchAgent, so it does not run until you log in. Until then `/ready` reads `degraded`, and search answers from BM25 alone, as in [With every worker down](#with-every-worker-down). Stopping the agent mid-search gave exactly that, and starting it again brought `/ready` back to `ready` in about 25 s. A full reboot has not been run yet.
+**After a reboot.** The Colima daemon starts the VM with nobody logged in, and both containers come back on their restart policy. The worker is a launchd daemon too, so it starts at boot with nobody logged in. It used to be a LaunchAgent, which stopped when the user logged out: `/ready` then read `degraded`, and search answered from BM25 alone (`no_rerank, no_vectors`), as in [With every worker down](#with-every-worker-down). Stopping the worker mid-search gave exactly that, and starting it again brought `/ready` back to `ready` in about 25 s. A full reboot has not been run yet.
 
 **The CLI's Keychain, from launchd's System domain.** A shell whose process tree launchd started in the System domain, such as a terminal app run as a system daemon, has only `/Library/Keychains/System.keychain` in its keychain search list. There `security` fails with status 195, and so does `memoria auth login`. `launchctl managername` prints `System` in such a shell. Use the CLI's [file backend](cli.md#the-file-backend) there, with `--backend file`.
 

@@ -2,8 +2,8 @@
 
 Files for running the API and the sidecar on a Mac, in a Colima VM of their own, with the
 worker on the same Mac. The worker is installed with
-[`worker/scripts/install-launchd.sh`](../../worker/scripts/install-launchd.sh), bound to
-`127.0.0.1`. Everything else is [`deploy/compose.yaml`](../compose.yaml) and
+[`worker/scripts/install-launchd.sh`](../../worker/scripts/install-launchd.sh), a launchd
+daemon that runs as you with nobody logged in, bound to `127.0.0.1`. Everything else is [`deploy/compose.yaml`](../compose.yaml) and
 [`deploy/backup.yaml`](../backup.yaml), unchanged.
 
 | File | What it is |
