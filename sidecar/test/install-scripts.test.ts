@@ -139,7 +139,7 @@ const modeOf = async (p: string) => (await stat(p)).mode & 0o777;
 
 test("launchd: the plist holds a path, not the token, and everything is private", { skip: needsPosixBash }, async () => {
   const f = await launchdFixture();
-  const run = launchdDryRun(f.root, f.llama, { MEMORIA_WORKER_TOKEN: SECRET_CANARY }, ["--host", "192.168.1.30"]);
+  const run = launchdDryRun(f.root, f.llama, { MEMORIA_WORKER_TOKEN: SECRET_CANARY }, ["--host", "192.168.1.30", "--allow-http-on-private-network"]);
   assert.equal(run.status, 0, run.stderr);
   assert.ok(!(run.stdout + run.stderr).includes(SECRET_CANARY));
   const plist = await readFile(f.plist, "utf8");
@@ -188,6 +188,26 @@ test("launchd: token rules, and removing the token removes its file", { skip: ne
   assert.equal(launchdDryRun(f.root, f.llama, {}).status, 0);
   await assert.rejects(stat(f.tokenFile), /ENOENT/);
   assert.doesNotMatch(await readFile(f.plist, "utf8"), /MEMORIA_WORKER_TOKEN_FILE/);
+});
+
+test("launchd: a LAN bind needs the plain-http opt-in, and is refused before anything is written", { skip: needsPosixBash }, async () => {
+  const f = await launchdFixture();
+  const refused = launchdDryRun(f.root, f.llama, { MEMORIA_WORKER_TOKEN: SECRET_CANARY }, ["--host", "192.168.1.30"]);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /--allow-http-on-private-network/);
+  await assert.rejects(stat(f.plist), /ENOENT/);
+  await assert.rejects(stat(f.tokenFile), /ENOENT/);
+
+  const allowed = launchdDryRun(f.root, f.llama, { MEMORIA_WORKER_TOKEN: SECRET_CANARY }, ["--host", "192.168.1.30", "--allow-http-on-private-network"]);
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.match(await readFile(f.plist, "utf8"), /<key>MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK<\/key><string>1<\/string>/);
+
+  // Loopback needs neither a token nor the opt-in, whatever its case, as the worker sees it.
+  const upper = launchdDryRun(f.root, f.llama, {}, ["--host", "LocalHost"]);
+  assert.equal(upper.status, 0, upper.stderr);
+  const loopback = launchdDryRun(f.root, f.llama, {});
+  assert.equal(loopback.status, 0, loopback.stderr);
+  assert.match(await readFile(f.plist, "utf8"), /<key>MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK<\/key><string>0<\/string>/);
 });
 
 // --- deploy/macos ------------------------------------------------------------------
