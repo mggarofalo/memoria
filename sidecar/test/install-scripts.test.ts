@@ -202,7 +202,9 @@ test("launchd: a LAN bind needs the plain-http opt-in, and is refused before any
   assert.equal(allowed.status, 0, allowed.stderr);
   assert.match(await readFile(f.plist, "utf8"), /<key>MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK<\/key><string>1<\/string>/);
 
-  // Loopback needs neither a token nor the opt-in.
+  // Loopback needs neither a token nor the opt-in, whatever its case, as the worker sees it.
+  const upper = launchdDryRun(f.root, f.llama, {}, ["--host", "LocalHost"]);
+  assert.equal(upper.status, 0, upper.stderr);
   const loopback = launchdDryRun(f.root, f.llama, {});
   assert.equal(loopback.status, 0, loopback.stderr);
   assert.match(await readFile(f.plist, "utf8"), /<key>MEMORIA_WORKER_ALLOW_HTTP_ON_PRIVATE_NETWORK<\/key><string>0<\/string>/);

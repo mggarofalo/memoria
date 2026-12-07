@@ -80,7 +80,8 @@ if [ -n "$token_file_source" ]; then
   # Command substitution drops the trailing newlines.
   token="$(cat "$token_file_source")"
 fi
-case "$host" in
+# Lowercased, as the worker does before it decides what is loopback.
+case "$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')" in
   127.*|localhost|::1) ;;
   *)
     if [ -z "$token" ]; then
