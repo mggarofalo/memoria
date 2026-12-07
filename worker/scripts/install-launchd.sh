@@ -87,6 +87,12 @@ case "$host" in
       echo "A token is required when binding $host. Pass --token-file or set MEMORIA_WORKER_TOKEN." >&2
       exit 1
     fi
+    # The worker refuses this bind without the opt-in, and launchd would
+    # restart it every few seconds, so refuse here before writing anything.
+    if [ "$allow_http_on_private_network" -ne 1 ]; then
+      echo "The worker serves plain http, so its token and every text it embeds cross that link in clear. Pass --allow-http-on-private-network only if nobody else can read it: an encrypted tunnel, or a link that never leaves this machine, such as to a VM or container on it. See docs/deployment.md." >&2
+      exit 1
+    fi
     ;;
 esac
 if [ -n "$token" ] && [ "${#token}" -lt 16 ]; then
