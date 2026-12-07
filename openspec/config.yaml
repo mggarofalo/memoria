@@ -1,0 +1,42 @@
+schema: spec-driven
+
+context: |
+  Memoria is a single-owner, self-hosted front door over QMD: an authenticated
+  API, an MCP server and a Go CLI over a markdown corpus of the owner's agent
+  transcripts, issues and notes. The owner runs it from released images on a
+  host of their own, with inference workers on other machines. Agents have no
+  access to the deployed instance or its corpus.
+
+  This repository is public. A proposal, spec, design or task never names a
+  work item, tracker URL, private hostname, address or person. Name each
+  OpenSpec change `<slug>` and its branch `<type>/<slug>` so change, branch and
+  PR line up; the cross-reference goes from the tracker to the PR, never back.
+
+  The corpus mixes sensitivity levels and carries live credentials before
+  redaction. A change that touches auth, scoping, redaction or what reaches a
+  log is judged first on whether it can widen what a caller sees.
+
+  Branching, commits, the key invariants and the tests-in-the-same-PR rule are
+  in AGENTS.md; they are binding and not repeated here.
+
+rules:
+  proposal:
+    - State what is out of scope.
+    - Say whether `src/Memoria.Api/openapi.json` or `sidecar/openapi.json` changes, and whether the change is compatible for the CLI, the MCP tools and older clients; mark an incompatible contract change **BREAKING**.
+    - Say whether the change can widen what a key can read or write, or what reaches a log, an error or the audit trail.
+  specs:
+    - Use a flat layout, `specs/<capability>/spec.md`, named for a durable behaviour (such as `corpus-search`), never for a layer, PR or task.
+    - Where a docs/ page already covers the capability, reuse its vocabulary instead of coining new names.
+    - HTTP error scenarios name the status code; CLI error scenarios name the exit code.
+  design:
+    - Name the component that owns each new piece (Memoria.Api, Memoria.Core, the sidecar, the worker or the CLI), and say whether the sidecar contract changes.
+    - Say what happens to existing corpus files, the job queue and the control database, and whether the index must be rebuilt.
+  tasks:
+    - Put refactoring tasks (behaviour unchanged, tests still green) before tasks that change behaviour.
+    - Put contract edits (openapi.json, regenerated clients, SidecarContracts) before the implementation that follows them.
+    - Put tests in the same task as the behaviour they cover; a change that crosses the API and sidecar boundary also extends `scripts/e2e`.
+
+operations:
+  archive:
+    guidance:
+      - Archive on the change's branch as the last commit before squash-merge, after every task is done, so code and specs land in one commit; main only accepts PRs, so archiving after merge would need a second PR.
