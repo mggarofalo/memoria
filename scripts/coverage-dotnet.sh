@@ -14,7 +14,7 @@ rm -rf TestResults/coverage
 # They run uninstrumented on their own (AGENTS.md, Build and Test).
 dotnet test Memoria.slnx --no-build --nologo --verbosity minimal \
   --filter "Category!=Timing" \
-  --settings coverage.runsettings \
+  --settings .config/coverage.runsettings \
   --collect:"XPlat Code Coverage" \
   --results-directory "$out"
 

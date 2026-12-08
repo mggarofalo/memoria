@@ -6,7 +6,7 @@ root = true
 
 #### Quality gates ####
 
-# Cyclomatic complexity. The limit lives in CodeMetricsConfig.txt.
+# Cyclomatic complexity. The limit lives in .config/CodeMetricsConfig.txt.
 dotnet_diagnostic.CA1502.severity = error
 
 #### Core EditorConfig Options ####
