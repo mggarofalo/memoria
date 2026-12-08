@@ -101,9 +101,9 @@ A worker needs Node 26.13 or newer, a `llama-server` build for your GPU, and thr
 Download the install script from a release, read it, then run it. The script checks the archive against the release's checksums.
 
 ```sh
-curl --proto '=https' -fsSLO https://raw.githubusercontent.com/mggarofalo/memoria/v0.1.0/install.sh
+curl --proto '=https' -fsSLO https://raw.githubusercontent.com/mggarofalo/memoria/v0.1.1/install.sh
 less install.sh
-sh install.sh --version v0.1.0
+sh install.sh --version v0.1.1
 ```
 
 On Windows, use `install.ps1` the same way. [The CLI guide](docs/cli.md#install) covers both, and how to verify the build provenance on a first install.
@@ -184,7 +184,7 @@ dotnet test Memoria.slnx           # run tests
 
 ## Status
 
-The latest release is [v0.1.0](https://github.com/mggarofalo/memoria/releases/tag/v0.1.0). It runs on the single-Mac setup above. A pool of workers, or a worker on a different machine from the sidecar, has not yet been run for real ([what has been verified](docs/workers.md#what-has-and-has-not-been-verified)).
+The latest release is [v0.1.1](https://github.com/mggarofalo/memoria/releases/tag/v0.1.1). It runs on the single-Mac setup above. A pool of workers, or a worker on a different machine from the sidecar, has not yet been run for real ([what has been verified](docs/workers.md#what-has-and-has-not-been-verified)).
 
 ## License
 
