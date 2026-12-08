@@ -43,12 +43,14 @@ NSSM has run on the Windows desktop, and launchd on a Mac mini; [`docs/workers.m
 
 It installs to `%ProgramFiles%\Memoria\memoria-worker` and runs as `NT SERVICE\memoria-worker`, with the token in a file only that account and Administrators can read. Logs land in `%ProgramData%\memoria-worker\logs` and rotate at 10 MiB. The script refuses a `llama-server` that anyone but administrators can change, because the service runs it. GPU access under this account has been confirmed on an RTX 5080. [`docs/deployment.md`](../docs/deployment.md#running-as-a-service) has the details.
 
-**Mac (launchd).** Installs a user agent, which runs while you are logged in. The token goes to a mode 600 file in `~/Library/Application Support/memoria-worker`, and the plist holds only its path. launchd does not rotate logs, so prune `~/Library/Logs/memoria-worker` yourself. The script has not been run on a Mac; its files and modes are checked by tests with `--dry-run`, which loads nothing.
+**Mac (launchd).** Installs a launchd daemon, `com.memoria.worker`, that starts at boot and runs as the `--user` you name, with nobody logged in. Run it with `sudo`. The token goes to a mode 600 file in that user's `~/Library/Application Support/memoria-worker`, and the plist holds only its path. sudo drops the environment, so pass the token with `--token-file`. launchd does not rotate logs, so prune `~/Library/Logs/memoria-worker` yourself. An agent left by an earlier version of the script, which ran only while you were logged in, is stopped and removed. The daemon has not yet been run on a Mac; its files and modes are checked by tests with `--dry-run --root <dir> --home <dir>`, which loads nothing.
 
 ```bash
-MEMORIA_WORKER_TOKEN=... ./scripts/install-launchd.sh --host 192.168.1.30 --allow-http-on-private-network --llama-server /opt/homebrew/bin/llama-server
-./scripts/uninstall-launchd.sh
+sudo ./scripts/install-launchd.sh --user "$USER" --token-file ./token.txt --host 192.168.1.30 --allow-http-on-private-network --llama-server /opt/homebrew/bin/llama-server
+sudo ./scripts/uninstall-launchd.sh --user "$USER"
 ```
+
+The uninstall removes the token and leaves the logs and any models.
 
 ## Configuration
 
