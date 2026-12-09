@@ -145,3 +145,19 @@ test("hash_seq splits at its last underscore", () => {
   assert.equal(seqOf("abc_12"), 12);
   assert.equal(hashOf("a_b_3"), "a_b");
 });
+
+test("similarities give one content's chunks, in sequence order, as cosines", () => {
+  const next = rng(5);
+  const table = new VectorTable(32, 4);
+  const rows = [vector(next, 32), vector(next, 32), vector(next, 32)];
+  table.append("h_1", blob(rows[1]!));
+  table.append("other_0", blob(vector(next, 32)));
+  table.append("h_0", blob(rows[0]!));
+  table.append("h_2", blob(rows[2]!));
+  table.remove("h_2");
+  const q = vector(next, 32);
+  const sims = table.similarities(Array.from(q), "h");
+  assert.deepEqual(sims.map((s) => s.seq), [0, 1]);
+  sims.forEach((s) => assert.ok(Math.abs(s.sim - (1 - cosineDistance(q, rows[s.seq]!))) < 1e-6));
+  assert.deepEqual(table.similarities(Array.from(q), "missing"), []);
+});

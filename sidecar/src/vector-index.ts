@@ -13,7 +13,7 @@
  * caller brings no embedding, or if the thread fails, QMD's own `searchVec` answers.
  */
 import { Worker } from "node:worker_threads";
-import type { VectorSearchMode } from "./vector-search.ts";
+import type { ChunkSim, VectorSearchMode } from "./vector-search.ts";
 import type { VectorWorkerData, VectorWorkerMessage, VectorWorkerRequest } from "./vector-index-worker.ts";
 
 export type VectorIndexMode = "off" | VectorSearchMode;
@@ -35,8 +35,15 @@ export interface VectorIndexEvents {
 export interface VectorIndex {
   /** Settles when the index first answers searches: true, or false if it never will. */
   readonly ready: Promise<boolean>;
+  /**
+   * For each content hash, its stored chunks' offsets and cosine similarity to `embedding`, in
+   * order; undefined while the index cannot answer.
+   */
+  chunkSims(embedding: number[], hashes: string[]): Promise<ChunkSim[][] | undefined>;
   close(): Promise<void>;
 }
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 /** The thread's heap holds ids and bookkeeping only; the vectors live outside it. */
 const THREAD_HEAP_MB = 512;
@@ -80,11 +87,11 @@ export function installVectorIndex(store: VectorSearchingStore, dbPath: string, 
   worker.on("error", (err: Error) => fail(err.message));
   worker.on("exit", (code) => fail(`its thread exited with code ${code}`));
 
-  const ask = (request: Omit<VectorWorkerRequest, "id">) =>
+  const ask = (request: DistributiveOmit<VectorWorkerRequest, "id">) =>
     new Promise<unknown[]>((resolve, reject) => {
       const id = nextId++;
       pending.set(id, { resolve, reject });
-      worker.postMessage({ id, ...request } satisfies VectorWorkerRequest);
+      worker.postMessage({ id, ...request } as VectorWorkerRequest);
     });
 
   store.searchVec = async (query, model, limit, collectionName, session, precomputedEmbedding) => {
@@ -99,6 +106,14 @@ export function installVectorIndex(store: VectorSearchingStore, dbPath: string, 
 
   return {
     ready,
+    chunkSims: async (embedding, hashes) => {
+      if (!usable) return undefined;
+      try {
+        return (await ask({ embedding, hashes })) as ChunkSim[][];
+      } catch {
+        return undefined;
+      }
+    },
     close: async () => {
       worker.removeAllListeners("exit");
       settle(false);

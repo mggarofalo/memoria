@@ -174,6 +174,23 @@ export class VectorTable {
     for (let r = 0; r < this.size; r++) dist[r] = this.dead[r] ? Infinity : 1 - out[r]! * qInv * this.invNorm[r]!;
     return dist;
   }
+
+  /**
+   * Cosine similarity of `query` to each live chunk of the content `hash`, by sequence number.
+   * A handful of rows, so plain JS rather than the kernel's full scan.
+   */
+  similarities(query: ArrayLike<number>, hash: string): { seq: number; sim: number }[] {
+    let qq = 0;
+    for (let i = 0; i < this.dim; i++) qq += query[i]! * query[i]!;
+    const qInv = qq > 0 ? 1 / Math.sqrt(qq) : 0;
+    const out = (this.byHash.get(hash) ?? []).map((r) => {
+      const at = (this.rowsAt + r * this.rowBytes) / 4;
+      let dot = 0;
+      for (let i = 0; i < this.dim; i++) dot += this.f32[at + i]! * query[i]!;
+      return { seq: seqOf(this.ids[r]!), sim: dot * qInv * this.invNorm[r]! };
+    });
+    return out.sort((a, b) => a.seq - b.seq);
+  }
 }
 
 function align16(n: number): number {

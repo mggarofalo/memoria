@@ -26,7 +26,10 @@ export interface VectorWorkerData {
   mode: VectorSearchMode;
 }
 
-export type VectorWorkerRequest = { id: number; embedding: number[]; limit: number; collections: string[] | undefined };
+export type VectorWorkerRequest =
+  | { id: number; embedding: number[]; limit: number; collections: string[] | undefined }
+  /** The chunk similarities of these content hashes (src/vector-search.ts `chunkSims`). */
+  | { id: number; embedding: number[]; hashes: string[] };
 
 export type VectorWorkerMessage =
   | { type: "ready"; rows: number; bytes: number; ms: number }
@@ -152,7 +155,9 @@ class VectorIndexThread {
     const started = performance.now();
     const hits = this.snapshot(() => {
       this.refresh();
-      return this.search ? this.search.search(request.embedding, request.limit, request.collections, this.mode) : [];
+      if (!this.search) return [];
+      if ("hashes" in request) return this.search.chunkSims(request.embedding, request.hashes);
+      return this.search.search(request.embedding, request.limit, request.collections, this.mode);
     });
     this.post({ type: "result", id: request.id, hits, ms: performance.now() - started });
   }

@@ -84,6 +84,7 @@ async function main(): Promise<void> {
     // A small index loads before the logger arrives, so the line waits for it.
     onVectorIndexReady: (info) => vectorLoaded.say((l) => l.info({ rows: info.rows, mebibytes: Math.round(info.bytes / 2 ** 20), ms: Math.round(info.ms) }, "vector index loaded")),
     ftsThreads: FTS_THREADS,
+    ranker: config.ranker,
     onVectorRepair: (rows) => earlyWarnings.push(`Removed ${rows} vector rows left with no vector by an interrupted write. Those documents will embed again.`),
   });
   const rg = spawnRipgrep();

@@ -178,7 +178,7 @@ export function guardedFallback(local: LocalFallback, cacheDir: string, modelUri
 export interface WiredRemote {
   llm: RemoteLlm;
   embed(options: BackendEmbedOptions): Promise<EmbedSummary>;
-  search(run: (options: BackendSearchOptions) => Promise<SearchHit[]>, options: BackendSearchOptions): Promise<SearchOutcome>;
+  search(run: (options: BackendSearchOptions) => Promise<SearchHit[]>, options: BackendSearchOptions, rerankNeedsWorker?: boolean): Promise<SearchOutcome>;
   deadLetters(): DeadLetter[];
   clearDeadLetters(): number;
   close(): void;
@@ -317,7 +317,7 @@ export function wireRemote(handles: SdkHandles, config: RemoteLlmConfig, options
         maxBatchBytes: config.embedBatchBytes ?? DEFAULT_EMBED_BATCH_BYTES,
         maxBatchChunks: EMBED_BATCH_CHUNKS,
       }),
-    search: (run, o) => searchDegradable(llm, handles.validators, run, o),
+    search: (run, o, rerankNeedsWorker) => searchDegradable(llm, handles.validators, run, o, rerankNeedsWorker),
     deadLetters: () =>
       heldLetters(letters, llm, fingerprint)
         .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))

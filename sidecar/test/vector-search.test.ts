@@ -139,3 +139,12 @@ test("collection scopes are read as QMD reads them", async () => {
   assert.equal(scopedNames([" "]), undefined);
   assert.equal(scopedNames([]), undefined);
 });
+
+test("chunk similarities come back per hash, with each chunk's offset", () => {
+  const { search } = fixture([["c", "a.md", "ha", 1]], [["ha", 1, 0.5], ["ha", 0, 0], ["hb", 0, 1, false]]);
+  const [a, b, none] = search.chunkSims(QUERY, ["ha", "hb", "zz"]);
+  assert.deepEqual(a!.map((c) => c.pos), [0, 100]);
+  assert.ok(Math.abs(a![0]!.sim - 1) < 1e-6 && a![1]!.sim < a![0]!.sim);
+  assert.deepEqual(b!.map((c) => c.pos), [0]);
+  assert.deepEqual(none, []);
+});

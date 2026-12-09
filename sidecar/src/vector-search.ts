@@ -14,6 +14,12 @@ import { mergeByScore, nearest } from "./vector-select.ts";
  */
 export type VectorSearchMode = "stock" | "exact";
 
+/** One stored chunk of a document: where it starts in the body, and how close it is to the query. */
+export interface ChunkSim {
+  pos: number;
+  sim: number;
+}
+
 /** One hit, field for field as QMD's `searchVec` builds it. */
 export interface VectorHit {
   filepath: string;
@@ -88,6 +94,13 @@ export class VectorSearch {
       hashes.set(row.hash, (hashes.get(row.hash) ?? 0) + 1);
     }
     this.holdings = holdings;
+  }
+
+  /** For each content hash, its stored chunks' start offsets and cosine similarity to `embedding`, in order. */
+  chunkSims(embedding: ArrayLike<number>, hashes: readonly string[]): ChunkSim[][] {
+    return hashes.map((hash) =>
+      this.table.similarities(embedding, hash).map(({ seq, sim }) => ({ pos: (this.chunkOf.get(hash, seq) as { pos: number } | undefined)?.pos ?? 0, sim })),
+    );
   }
 
   search(embedding: ArrayLike<number>, limit: number, collections: readonly string[] | undefined, mode: VectorSearchMode): VectorHit[] {
