@@ -48,6 +48,15 @@ interface DocRow {
   title: string;
 }
 
+/** A file found near the query, before its body and context are read. */
+interface Located {
+  filepath: string;
+  hash: string;
+  pos: number;
+  doc: DocRow;
+  score: number;
+}
+
 /** Per collection, the content hashes its active documents hold, each with how many documents hold it. */
 type Holdings = Map<string, Map<string, number>>;
 
@@ -82,6 +91,11 @@ export class VectorSearch {
   }
 
   search(embedding: ArrayLike<number>, limit: number, collections: readonly string[] | undefined, mode: VectorSearchMode): VectorHit[] {
+    return this.locate(embedding, limit, collections, mode).map((f) => this.hit(f));
+  }
+
+  /** The files to answer with, before their bodies: those are read only for the files that make the cut. */
+  private locate(embedding: ArrayLike<number>, limit: number, collections: readonly string[] | undefined, mode: VectorSearchMode): Located[] {
     if (limit <= 0 || this.table.live === 0) return [];
     const dist = this.table.distances(embedding);
     if (!collections) return mode === "stock" ? this.hydrate(dist, nearest(dist, annK(limit * 3)), undefined, limit) : this.nearestFiles(dist, undefined, undefined, limit);
@@ -91,7 +105,7 @@ export class VectorSearch {
     return collections.length === 1 ? lists[0]! : mergeByScore(lists, limit);
   }
 
-  private inCollection(dist: Float64Array, collection: string, limit: number, mode: VectorSearchMode, globalTop: (k: number) => number[]): VectorHit[] {
+  private inCollection(dist: Float64Array, collection: string, limit: number, mode: VectorSearchMode, globalTop: (k: number) => number[]): Located[] {
     const hashes = this.holdings.get(collection);
     if (!hashes) return [];
     const rows = this.rowsOf(hashes);
@@ -111,7 +125,7 @@ export class VectorSearch {
   }
 
   /** The `limit` nearest files among `rows` (every row when omitted), widening the window until it holds that many. */
-  private nearestFiles(dist: Float64Array, rows: Int32Array | undefined, collection: string | undefined, limit: number): VectorHit[] {
+  private nearestFiles(dist: Float64Array, rows: Int32Array | undefined, collection: string | undefined, limit: number): Located[] {
     for (let k = limit * 3; ; k *= 4) {
       const hits = this.hydrate(dist, nearest(dist, k, rows), collection, limit);
       if (hits.length >= limit || k >= (rows ?? dist).length) return hits;
@@ -122,8 +136,8 @@ export class VectorSearch {
    * QMD's second step: the documents behind the nearest chunks, each file at its nearest
    * chunk, nearest first. Chunks come closest first, so a file's first sighting is its best.
    */
-  private hydrate(dist: Float64Array, candidates: number[], collection: string | undefined, limit: number): VectorHit[] {
-    const seen = new Map<string, { hash: string; pos: number; doc: DocRow; distance: number }>();
+  private hydrate(dist: Float64Array, candidates: number[], collection: string | undefined, limit: number): Located[] {
+    const seen = new Map<string, Located>();
     for (const r of candidates) {
       if (seen.size >= limit) break;
       const id = this.table.ids[r]!;
@@ -133,13 +147,14 @@ export class VectorSearch {
       for (const doc of this.docsOf.all(hash) as DocRow[]) {
         if (collection !== undefined && doc.collection !== collection) continue;
         const filepath = `qmd://${doc.collection}/${doc.path}`;
-        if (!seen.has(filepath)) seen.set(filepath, { hash, pos: chunk.pos, doc, distance: dist[r]! });
+        // Cosine similarity, as QMD scores: 1 − distance.
+        if (!seen.has(filepath)) seen.set(filepath, { filepath, hash, pos: chunk.pos, doc, score: 1 - dist[r]! });
       }
     }
-    return Array.from(seen, ([filepath, s]) => this.hit(filepath, s.hash, s.pos, s.doc, s.distance)).slice(0, limit);
+    return Array.from(seen.values()).slice(0, limit);
   }
 
-  private hit(filepath: string, hash: string, pos: number, doc: DocRow, distance: number): VectorHit {
+  private hit({ filepath, hash, pos, doc, score }: Located): VectorHit {
     const body = (this.bodyOf.get(hash) as { doc: string } | undefined)?.doc ?? "";
     return {
       filepath,
@@ -152,7 +167,7 @@ export class VectorSearch {
       bodyLength: body.length,
       body,
       context: this.contextOf(this.db, filepath),
-      score: 1 - distance,
+      score,
       source: "vec",
       chunkPos: pos,
     };
