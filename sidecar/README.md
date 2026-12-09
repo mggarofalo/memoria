@@ -70,7 +70,7 @@ Everything is an environment variable, except that in remote LLM mode the worker
 | `MEMORIA_QMD_GREP_MAX_FILE_BYTES` | `33554432` | Files larger than this are not searched, and are counted in `documentsSkipped`. |
 | `MEMORIA_QMD_KEEP_WARM` | `1` | Disable the SDK's 5-minute idle model unload. |
 | `MEMORIA_QMD_WARMUP` | `1` | Load models at startup. |
-| `MEMORIA_QMD_VECTOR_INDEX` | `stock` | Vector search from an in-memory index on its own thread: `stock` answers as QMD's sqlite-vec scan does, `exact` gives each collection its true nearest files (QMD's scan can miss some in a collection of more than 20,000 chunks), `off` uses QMD's scan. Holds about 4.9 KB per chunk vector at 1,024 dimensions outside the V8 heap (about 1.1 GB for 225,000), loads in the background at startup while QMD's scan answers, and picks up new embeddings before each search. |
+| `MEMORIA_QMD_VECTOR_INDEX` | `stock` | Vector search from an in-memory index on its own thread, with each scan split across three more: `stock` answers as QMD's sqlite-vec scan does, `exact` gives each collection its true nearest files (QMD's scan can miss some in a collection of more than 20,000 chunks), `off` uses QMD's scan. Holds about 4.9 KB per chunk vector at 1,024 dimensions outside the V8 heap (about 1.1 GB for 225,000), loads in the background at startup while QMD's scan answers, and picks up new embeddings before each search. |
 | `MEMORIA_QMD_LOG_LEVEL` | `info` | pino level. |
 | `MEMORIA_QMD_REINDEX_DEBOUNCE_MS` | `60000` | Quiet period after a document write before its index update runs. `0` turns the debounce off. |
 | `MEMORIA_QMD_REINDEX_MAX_WAIT_MS` | `300000` | Longest an update can wait from its first write, so steady ingest cannot starve the index. |
@@ -328,6 +328,9 @@ Layout:
 | `src/llm/` | Remote mode: `RemoteLlm`, the worker pool, the embedding farm, response validation and the rerank transport. Loaded only when `MEMORIA_QMD_LLM=remote`. |
 | `bench/` | The parity and latency benchmarks and their query set. |
 | `src/spans.ts` | Stage timing for the latency benchmark. Off unless `openBackend` is asked for it. |
+| `src/fts-pool.ts`, `src/fts-worker.ts` | Keyword search on four threads of its own, each with a read-only connection, running QMD's own `searchFTS`, so a search's SQLite work does not hold up the main thread. QMD's answers on the main thread until they start, or if one fails. |
+| `src/vector-index.ts`, `src/vector-index-worker.ts`, `src/vector-search.ts`, `src/vector-table.ts`, `src/vector-kernel.ts`, `src/vector-select.ts` | The in-memory vector index: the thread that holds it, QMD's `searchVec` answered from it, and its SIMD scan. |
+| `src/vector-scan.ts`, `src/vector-scan-worker.ts` | Splits each vector scan across helper threads over the same shared memory. |
 | `test/fake-backend.ts` | In-memory backend used by unit tests and OpenAPI generation. |
 | `test/mock-worker.ts` | Scripted worker over real HTTP. |
 
