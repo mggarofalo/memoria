@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { connect, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -103,6 +105,116 @@ test("the patched scans answer exactly as the originals did", () => {
     }
   }
   assert.equal(sdk.isInsideCodeFence(5, []), false);
+});
+
+// --- collection-filtered keyword search -----------------------------------------------------------
+
+type Row = [filepath: string, score: number, body: string];
+interface FtsDb {
+  prepare(sql: string): { all(...a: unknown[]): unknown[]; get(...a: unknown[]): unknown; run(...a: unknown[]): unknown };
+}
+const ftsSdk = (await import(sdkUrl)) as {
+  createStore(dbPath: string): { db: FtsDb; close(): void };
+  searchFTS(db: FtsDb, query: string, limit: number, collections: string | string[]): Array<{ filepath: string; score: number; body: string }>;
+};
+
+/** The SDK's collection-filtered statement, word for word, and its merge across collections. */
+function originalFts(db: FtsDb, ftsQuery: string, limit: number, scope: string | string[]): Row[] {
+  const one = (collection: string): Row[] =>
+    (db.prepare(`
+    WITH fts_matches AS (
+      SELECT rowid, bm25(documents_fts, 1.5, 4.0, 1.0) as bm25_score
+      FROM documents_fts
+      WHERE documents_fts MATCH ?
+      ORDER BY bm25_score ASC
+      LIMIT ${limit * 10}
+    )
+    SELECT
+      'qmd://' || d.collection || '/' || d.path as filepath,
+      d.collection || '/' || d.path as display_path,
+      d.title,
+      content.doc as body,
+      d.hash,
+      fm.bm25_score
+    FROM fts_matches fm
+    JOIN documents d ON d.id = fm.rowid
+    JOIN content ON content.hash = d.hash
+    WHERE d.active = 1
+   AND d.collection = ? ORDER BY fm.bm25_score ASC LIMIT ?`).all(ftsQuery, collection, limit) as Array<{ filepath: string; body: string; bm25_score: number }>)
+      .map((r) => [r.filepath, Math.abs(r.bm25_score) / (1 + Math.abs(r.bm25_score)), r.body]);
+  if (typeof scope === "string") return one(scope);
+  const best = new Map<string, Row>();
+  for (const row of scope.flatMap(one)) if (!best.has(row[0]) || row[1] > best.get(row[0])![1]) best.set(row[0], row);
+  return [...best.values()].sort((a, b) => b[1] - a[1]).slice(0, limit);
+}
+
+test("collection-filtered keyword search gives the stock statement's rows, ties and all", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "fts-rows-"));
+  const store = ftsSdk.createStore(path.join(dir, "index.sqlite"));
+  try {
+    const { db } = store;
+    let seed = 777;
+    const random = (max: number): number => (seed = (seed * 1103515245 + 12345) % 2147483648) % max;
+    const words = ["alpha", "beta", "gamma", "delta", "alphabet", "betamax", "rare"];
+    // Few distinct bodies, many documents: equal bm25 everywhere, within a collection and across.
+    const bodies = Array.from({ length: 12 }, (_, i) => Array.from({ length: 3 + random(9) }, () => words[random(words.length)]).join(" ") + ` body${i}`);
+    const addContent = db.prepare("INSERT OR IGNORE INTO content (hash, doc, created_at) VALUES (?, ?, 'now')");
+    const addDoc = db.prepare("INSERT INTO documents (collection, path, title, hash, created_at, modified_at, active) VALUES (?, ?, 'title', ?, 'now', 'now', ?)");
+    const collections = ["one", "two", "three"];
+    for (let i = 0; i < 160; i++) {
+      const body = random(5);
+      addContent.run(`h${body}`, bodies[body]);
+      addDoc.run(collections[random(3)], `doc${i}.md`, `h${body}`, random(10) === 0 ? 0 : 1);
+    }
+    let ftsQuery = "";
+    const spying: FtsDb = { prepare: (sql) => {
+      const statement = db.prepare(sql);
+      return sql.includes("documents_fts MATCH") ? { ...statement, all: (...a) => ((ftsQuery = String(a[0])), statement.all(...a)) } : statement;
+    } };
+    let compared = 0;
+    for (const query of ["alpha", "alpha beta", "gamma delta", "rare", "bet", "body1", "missing"])
+      for (const scope of [collections, ["two", "three"], "one", "three"])
+        for (const limit of [2, 3, 20]) {
+          ftsQuery = "";
+          const got = ftsSdk.searchFTS(spying, query, limit, scope).map((r): Row => [r.filepath, r.score, r.body]);
+          const want = ftsQuery ? originalFts(db, ftsQuery, limit, scope) : [];
+          assert.deepEqual(got, want, `${query} in ${String(scope)}, limit ${limit}`);
+          compared += got.length;
+        }
+    assert.ok(compared > 500, "the fixture matches enough to compare");
+  } finally {
+    store.close();
+  }
+});
+
+test("an unreranked search chunks only what it returns, and every hit it returns has its best chunk", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "unreranked-"));
+  const sdkStore = (await import(sdkUrl)) as {
+    createStore(dbPath: string): { db: FtsDb; expandQuery: unknown; close(): void };
+    hybridQuery(store: unknown, query: string, options: object): Promise<Array<{ file: string; body: string; bestChunk: string; score: number }>>;
+  };
+  const store = sdkStore.createStore(path.join(dir, "index.sqlite"));
+  try {
+    store.expandQuery = async () => [];
+    const addContent = store.db.prepare("INSERT INTO content (hash, doc, created_at) VALUES (?, ?, 'now')");
+    const addDoc = store.db.prepare("INSERT INTO documents (collection, path, title, hash, created_at, modified_at, active) VALUES ('c', ?, 'title', ?, 'now', 'now', 1)");
+    // Long enough for several chunks each, the query's words in a late one.
+    for (let i = 0; i < 30; i++) {
+      addContent.run(`h${i}`, `${"filler words here. ".repeat(400 + i)}\n\nneedle haystack ${i}\n\n${"more filler. ".repeat(300)}`);
+      addDoc.run(`doc${i}.md`, `h${i}`);
+    }
+    for (const [limit, minScore] of [[10, 0], [3, 0], [25, 0], [10, 0.2], [10, 1]] as const) {
+      const hits = await sdkStore.hybridQuery(store, "needle haystack", { limit, minScore, skipRerank: true });
+      // Keyword search finds 20 candidates; a rank's score is 1/rank.
+      assert.equal(hits.length, Math.min(limit, 20, minScore > 0 ? Math.floor(1 / minScore) : 20), `limit ${limit}, minScore ${minScore}`);
+      for (const hit of hits) {
+        assert.ok(hit.bestChunk.length < hit.body.length, `${hit.file} has a chunk, not its whole body`);
+        assert.match(hit.bestChunk, /needle haystack/, `${hit.file}'s best chunk holds the query`);
+      }
+    }
+  } finally {
+    store.close();
+  }
 });
 
 function chunkInChild(expression: string, limitMs: number): { chunks: number; ms: number } {
@@ -477,6 +589,7 @@ const pristine = (): SdkStoreFunctions => ({
   scanBreakPoints: () => [],
   searchVec: (() => `content.doc as body
     FROM content_vectors cv`) as never,
+  searchFTS: (() => {}) as never,
   hybridQuery: (() => {}) as never,
   structuredSearch: (() => {}) as never,
   syncConfigToDb: originalSync,
@@ -499,13 +612,13 @@ function originalSync(db: unknown, config: { collections: Record<string, unknown
 }
 
 test("the start-up check names each fix an unpatched SDK lacks, with no marker and no clock", () => {
-  assert.equal(missingSdkFixes(pristine()).length, 12);
+  assert.equal(missingSdkFixes(pristine()).length, 15);
   assert.throws(() => requireSdkFixes(pristine()), /not patched.*findBestCutoff.*scripts\/patch-qmd\.ts/);
   const real = sdk as unknown as SdkStoreFunctions;
   assert.doesNotThrow(() => requireSdkFixes(real));
   for (const key of Object.keys(pristine()) as Array<keyof SdkStoreFunctions>) {
-    // These two carry the yield and the rerank blend, and the sync keeps both records.
-    const fixes = key === "hybridQuery" || key === "structuredSearch" || key === "syncConfigToDb" ? 2 : 1;
+    // These two carry the yield, the rerank blend and the awaited keyword search, and the sync keeps both records.
+    const fixes = key === "hybridQuery" || key === "structuredSearch" ? 3 : key === "syncConfigToDb" ? 2 : 1;
     assert.equal(missingSdkFixes({ ...real, [key]: pristine()[key] }).length, fixes, key);
   }
   const throwing = { ...real, syncConfigToDb: () => {

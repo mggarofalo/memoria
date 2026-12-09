@@ -20,6 +20,7 @@ export interface SdkStoreFunctions {
   findBestCutoff(points: BreakPoint[], target: number, window: number, decay: number, fences: Fence[]): number;
   scanBreakPoints(text: string): unknown;
   searchVec(...args: never[]): unknown;
+  searchFTS(...args: never[]): unknown;
   hybridQuery(...args: never[]): unknown;
   structuredSearch(...args: never[]): unknown;
   syncConfigToDb(db: unknown, config: { collections: Record<string, unknown> }): void;
@@ -71,6 +72,9 @@ function cutoffScanIsLinear(sdk: SdkStoreFunctions): boolean {
 
 const yields = (fn: unknown): boolean => String(fn).includes("letOthersRun()");
 
+/** Unawaited, a keyword search answered on a thread (src/fts-pool.ts) would read as no matches at all. */
+const awaitsKeywordSearch = (fn: unknown): boolean => /= await store\.searchFTS\(/.test(String(fn)) && !/= store\.searchFTS\(/.test(String(fn));
+
 /** Both halves of the blend fix must be there: the score, and the order among equal scores. */
 function ordersByReranker(fn: unknown): boolean {
   const source = String(fn);
@@ -110,6 +114,9 @@ export function missingSdkFixes(sdk: SdkStoreFunctions): string[] {
     ["searchVec reads the body once per chunk", /content\.doc as body\s+FROM content_vectors/.test(vec)],
     ["hybridQuery does not yield", !yields(sdk.hybridQuery)],
     ["structuredSearch does not yield", !yields(sdk.structuredSearch)],
+    ["hybridQuery does not await keyword search", !awaitsKeywordSearch(sdk.hybridQuery)],
+    ["structuredSearch does not await keyword search", !awaitsKeywordSearch(sdk.structuredSearch)],
+    ["searchFTS walks every document of a collection", !String(sdk.searchFTS).includes("ftsRowsIn(")],
     ["hybridQuery has the stock rerank blend", !ordersByReranker(sdk.hybridQuery)],
     ["structuredSearch has the stock rerank blend", !ordersByReranker(sdk.structuredSearch)],
     ["syncConfigToDb deletes collections a config does not name", deletes === null || deletes.some((sql) => sql.includes("store_collections"))],

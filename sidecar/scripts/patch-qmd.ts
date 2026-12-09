@@ -13,6 +13,12 @@
  * with a fingerprint of its own so vectors made the stock way are embedded again rather than
  * mixed in (upstream tobi/qmd#993). That one also edits dist/llm.js.
  *
+ * And it takes work off a search's path without changing its answer: keyword search awaited,
+ * so the sidecar can answer it on threads of its own (src/fts-pool.ts), and its collection
+ * filter run from the matches rather than every document; the query's embedding and vector
+ * search started alongside keyword search; and an unreranked search chunking only what it
+ * returns. test/hardening.test.ts holds the keyword rows and the chunks to the originals.
+ *
  * A plain script rather than patch-package, which would add a dozen runtime dependencies
  * to run one replacement. It stops the install if the SDK's text has moved, so a version
  * bump cannot silently lose the fixes. Running it twice changes nothing. The sidecar also
@@ -133,8 +139,159 @@ const CONFIG_SYNC_EDIT = {
     }`,
 };
 
+/** Keyword search awaited, so the store's `searchFTS` may answer later (src/fts-pool.ts). Awaiting a plain array changes nothing. */
+function awaitingFts(line: string): string {
+  return line.replace("= store.searchFTS(", "= await store.searchFTS(");
+}
+
+// Collection-filtered keyword search, as QMD 2.8.3 runs it: once per collection, the best
+// 200 matches overall, then each joined to its document. With no statistics SQLite drives that
+// join from the documents, walking every document in the collection, and the match itself is
+// run again for each collection. These rows are the same, in the same order: the shared best
+// matches, those in the collection, by bm25 and then document id, which is the order the
+// statement's sort left ties in; bodies for the kept rows only. test/hardening.test.ts holds
+// it to the stock statement.
+const FTS_ROWS = `
+// Memoria: the best \`ftsLimit\` matches, once per search however many collections it covers.
+function ftsMatches(db, ftsQuery, ftsLimit, shared) {
+    const key = \`\${ftsLimit}\\n\${ftsQuery}\`;
+    let matches = shared?.get(key);
+    if (!matches) {
+        matches = db.prepare(\`SELECT rowid, bm25(documents_fts, 1.5, 4.0, 1.0) as bm25_score FROM documents_fts WHERE documents_fts MATCH ? ORDER BY bm25_score ASC LIMIT \${ftsLimit}\`).all(ftsQuery);
+        shared?.set(key, matches);
+    }
+    return matches;
+}
+// Memoria: the rows the collection-filtered statement gave, looked up from the matches.
+function ftsRowsIn(db, ftsQuery, ftsLimit, collection, limit, shared) {
+    const lookup = db.prepare(\`SELECT d.id, 'qmd://' || d.collection || '/' || d.path as filepath, d.collection || '/' || d.path as display_path, d.title, d.hash
+    FROM documents d JOIN content ON content.hash = d.hash
+    WHERE d.id = ? AND d.active = 1 AND d.collection = ?\`);
+    const rows = [];
+    for (const m of ftsMatches(db, ftsQuery, ftsLimit, shared)) {
+        const row = lookup.get(m.rowid, collection);
+        if (row)
+            rows.push({ ...row, bm25_score: m.bm25_score });
+    }
+    rows.sort((a, b) => a.bm25_score - b.bm25_score || a.id - b.id);
+    const bodyOf = db.prepare(\`SELECT doc FROM content WHERE hash = ?\`);
+    return rows.slice(0, limit).map(row => ({ ...row, body: bodyOf.get(row.hash).doc }));
+}
+`;
+
+const FTS_EDITS = [
+  {
+    why: "Keyword search walked every document of each collection, and ran its match once per collection.",
+    from: `export function searchFTS(db, query, limit = 20, collectionName) {
+    const names = scopedCollectionNames(collectionName);
+    // Search each requested collection before merging/truncating so a large
+    // unrelated collection cannot occupy global top-k and starve the rest (#775).
+    if (names && names.length > 1) {
+        return mergeSearchResultsByScore(names.map(name => searchFTS(db, query, limit, name)), limit);
+    }`,
+    to: `${FTS_ROWS}export function searchFTS(db, query, limit = 20, collectionName, sharedMatches) {
+    const names = scopedCollectionNames(collectionName);
+    // Search each requested collection before merging/truncating so a large
+    // unrelated collection cannot occupy global top-k and starve the rest (#775).
+    if (names && names.length > 1) {
+        const shared = new Map();
+        return mergeSearchResultsByScore(names.map(name => searchFTS(db, query, limit, name, shared)), limit);
+    }`,
+  },
+  {
+    why: "The same.",
+    from: `    sql += \` ORDER BY fm.bm25_score ASC LIMIT ?\`;
+    params.push(limit);
+    const rows = db.prepare(sql).all(...params);`,
+    to: `    sql += \` ORDER BY fm.bm25_score ASC LIMIT ?\`;
+    params.push(limit);
+    const rows = collectionFilter
+        ? ftsRowsIn(db, ftsQuery, ftsLimit, String(collectionFilter), limit, sharedMatches)
+        : db.prepare(sql).all(...params);`,
+  },
+];
+
+// Two helpers, put before hybridQuery.
+//
+// The original query's embedding and vector search depend on nothing keyword search finds, so
+// when the sidecar has withheld expansion from the search (store.expansionWithheld, from
+// withholdExpansion in src/store.ts), and the batch to embed is therefore the query alone,
+// hybridQuery starts them alongside keyword search: the same request, the same search, sooner.
+// A search that may expand embeds as before, after keyword search, so it makes no extra call.
+//
+// And the candidates an unreranked search returns, so that only they are chunked
+// (UNRERANKED_CHUNK_EDITS).
+const HYBRID_HELPERS = `
+// Memoria: the original query's embedding, and its vector search, started before keyword search.
+function startOriginalVectorSearch(store, query, collection) {
+    const llm = getLlm(store);
+    const embedModel = llm.embedModelName;
+    const embedded = llm.embedBatch([formatQueryForEmbedding(query, embedModel)]);
+    const searched = embedded.then((embeddings) => {
+        const embedding = embeddings[0]?.embedding;
+        return embedding ? store.searchVec(query, embedModel, 20, collection, undefined, embedding) : [];
+    });
+    // Awaited where the search would have made these calls, or not at all.
+    embedded.catch(() => { });
+    searched.catch(() => { });
+    return { embedded, searched };
+}
+// Memoria: the candidates an unreranked search returns, as its filters below pick them: the first
+// of each file, while the score of its rank reaches minScore, up to limit.
+function returnedUnreranked(candidates, minScore, limit) {
+    const seen = new Set();
+    return candidates.filter((cand, i) => {
+        if (seen.has(cand.file))
+            return false;
+        seen.add(cand.file);
+        return 1 / (i + 1) >= minScore;
+    }).slice(0, limit);
+}
+`;
+
+const ORIGINAL_VECTOR_SEARCH = "            const vecResults = await store.searchVec(vecQueries[i].text, embedModel, 20, collection, undefined, embedding);";
+
+/** hybridQuery's vector search of the original query, answered by the one started early when that is the whole batch. */
+function awaitingEarly(line: string): string {
+  return line === ORIGINAL_VECTOR_SEARCH
+    ? "            const vecResults = early && vecQueries.length === 1 ? await early.searched : await store.searchVec(vecQueries[i].text, embedModel, 20, collection, undefined, embedding);"
+    : line;
+}
+
+const EARLY_EDITS = [
+  {
+    why: "Keyword search, then the query's embedding, then its vector search, one after another though none needs another's answer.",
+    from: `export async function hybridQuery(store, query, options) {`,
+    to: `${HYBRID_HELPERS}export async function hybridQuery(store, query, options) {`,
+  },
+  {
+    why: "The same.",
+    from: `        const embeddings = await llm.embedBatch(textsToEmbed);
+        hooks?.onEmbedDone?.(Date.now() - embedStart);
+        // Run sqlite-vec lookups with pre-computed embeddings`,
+    to: `        const embeddings = early && vecQueries.length === 1 ? await early.embedded : await llm.embedBatch(textsToEmbed);
+        hooks?.onEmbedDone?.(Date.now() - embedStart);
+        // Run sqlite-vec lookups with pre-computed embeddings`,
+  },
+];
+
+// An unreranked hybridQuery chunks every candidate, 40 by default, to pick each one's best
+// chunk, and then returns 10. Only the returned ones' chunks are read, so only they are chunked.
+const UNRERANKED_CHUNK_EDITS = [
+  {
+    why: "An unreranked search chunked every candidate, then returned a quarter of them.",
+    from: `    const chunkStrategy = options?.chunkStrategy;
+    for (const cand of candidates) {`,
+    to: `    const chunkStrategy = options?.chunkStrategy;
+    for (const cand of skipRerank ? returnedUnreranked(candidates, minScore, limit) : candidates) {`,
+  },
+];
+
 const EDITS = [
   ...BLEND_EDITS,
+  ...FTS_EDITS,
+  ...EARLY_EDITS,
+  ...UNRERANKED_CHUNK_EDITS,
   CONFIG_SYNC_EDIT,
   {
     why: "A linear search of every fence, for every break point: fences are sorted and do not overlap.",
@@ -202,14 +359,20 @@ const EDITS = [
   },
   ...[
     "            const ftsResults = store.searchFTS(q.query, 20, collection);",
-    "            const vecResults = await store.searchVec(vecQueries[i].text, embedModel, 20, collection, undefined, embedding);",
+    ORIGINAL_VECTOR_SEARCH,
     "                const ftsResults = store.searchFTS(search.query, 20, coll);",
     "                    const vecResults = await store.searchVec(vecSearches[i].query, embedModel, 20, coll, undefined, embedding);",
   ].map((line) => ({
     why: "Each sub-query reads up to 20 whole bodies, with no turn for anything else.",
     from: line,
-    to: `await letOthersRun();\n${line}`,
+    to: `await letOthersRun();\n${awaitingEarly(awaitingFts(line))}`,
   })),
+  {
+    why: "Keyword search held the main thread; awaited, the sidecar can answer it on a thread of its own (src/fts-pool.ts).",
+    from: `    const initialFts = store.searchFTS(query, 20, collection);`,
+    to: `    const early = hasVectors && store.expansionWithheld?.() ? startOriginalVectorSearch(store, query, collection) : undefined;
+    const initialFts = await store.searchFTS(query, 20, collection);`,
+  },
   {
     why: "A Map holds about 16.7 million entries, so a large enough document of blank lines threw, failing every search and embed job that reached it.",
     from: `    const seen = new Map(); // pos -> best break point at that pos
