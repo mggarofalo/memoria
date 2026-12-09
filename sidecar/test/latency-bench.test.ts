@@ -3,6 +3,7 @@ import http from "node:http";
 import { test } from "node:test";
 import {
   completionTimings,
+  chooseCollections,
   defaultCollections,
   markdownTable,
   parseConcurrency,
@@ -127,6 +128,13 @@ test("parseModes and parseConcurrency refuse what they do not know", () => {
 test("defaultCollections picks as the service does for a request naming none", () => {
   assert.deepEqual(defaultCollections(["a"], ["a", "b"]), ["a"]);
   assert.deepEqual(defaultCollections([], ["a", "b"]), ["a", "b"]);
+});
+
+test("chooseCollections defaults to the service's choice, and takes none or a list", () => {
+  assert.deepEqual(chooseCollections(undefined, ["a", "b"]), ["a", "b"]);
+  assert.equal(chooseCollections("none", ["a"]), undefined);
+  assert.deepEqual(chooseCollections(" a, b ,", ["x"]), ["a", "b"]);
+  assert.throws(() => chooseCollections(",", ["a"]), /--collections/);
 });
 
 test("markdownTable gives one row per group and a dash for a metric a group lacks", () => {

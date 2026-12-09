@@ -31,6 +31,7 @@ import { llmOptionsFrom, loadConfig } from "../src/config.ts";
 import { stageTimes, timed, traced } from "../src/spans.ts";
 import { openBackend, type OpenedBackend } from "../src/store.ts";
 import {
+  chooseCollections,
   defaultCollections,
   markdownTable,
   parseConcurrency,
@@ -61,7 +62,7 @@ function gitSha(explicit: string | undefined): string {
 
 interface Context {
   backend: OpenedBackend;
-  collections: string[];
+  collections: string[] | undefined;
   limit: number;
   tapLog: string | undefined;
   quietLoad: number | undefined;
@@ -71,7 +72,7 @@ interface Context {
 
 async function searchOnce(ctx: Context, q: LatencyQuery, rerank: boolean) {
   return traced(async () => {
-    const outcome = await ctx.backend.searchDetailed({ query: q.query, expand: false, collections: ctx.collections, limit: ctx.limit, minScore: 0, rerank });
+    const outcome = await ctx.backend.searchDetailed({ query: q.query, expand: false, ...(ctx.collections ? { collections: ctx.collections } : {}), limit: ctx.limit, minScore: 0, rerank });
     // As the route does: a snippet per hit, around the best chunk.
     for (const hit of outcome.hits) timed("snippet", () => ctx.backend.snippet(hit.body, q.query, 300, hit.bestChunkPos, hit.bestChunk.length, undefined));
     return outcome;
@@ -132,7 +133,7 @@ async function runGroup(ctx: Context, queries: LatencyQuery[], mode: Mode, concu
   return summary;
 }
 
-const USAGE = "Usage: node bench/latency.ts --db <copy of index.sqlite> [--queries bench/queries.json] [--modes cold,warm,norerank] [--concurrency 1,4] [--reps 3] [--limit 10] [--topology native] [--out-dir dir] [--sha sha] [--tap-log tap.jsonl] [--quiet-load 8]";
+const USAGE = "Usage: node bench/latency.ts --db <copy of index.sqlite> [--queries bench/queries.json] [--modes cold,warm,norerank] [--concurrency 1,4] [--reps 3] [--limit 10] [--topology native] [--out-dir dir] [--sha sha] [--tap-log tap.jsonl] [--quiet-load 8] [--collections a,b|none]";
 
 async function main(): Promise<number> {
   const { values } = parseArgs({
@@ -148,6 +149,7 @@ async function main(): Promise<number> {
       sha: { type: "string" },
       "tap-log": { type: "string" },
       "quiet-load": { type: "string" },
+      collections: { type: "string" },
     },
   });
   if (!values.db) {
@@ -172,9 +174,9 @@ async function main(): Promise<number> {
     onLlmDegraded: (entry) => console.error(JSON.stringify(entry)),
   });
   try {
-    const collections = defaultCollections(await backend.getDefaultCollectionNames(), (await backend.listCollections()).map((c) => c.name));
+    const collections = chooseCollections(values.collections, defaultCollections(await backend.getDefaultCollectionNames(), (await backend.listCollections()).map((c) => c.name)));
     const ctx: Context = { backend, collections, limit: Number(values.limit), tapLog: values["tap-log"], quietLoad: values["quiet-load"] === undefined ? undefined : Number(values["quiet-load"]), base: { run, sha, topology: values.topology }, out };
-    console.error(`${queries.length} queries over ${collections.join(", ")}; writing ${out}`);
+    console.error(`${queries.length} queries over ${collections?.join(", ") ?? "every collection, unfiltered"}; writing ${out}`);
     // One unrecorded search of each kind: the first pays for opening statements and connections.
     await searchOnce(ctx, queries[0]!, true);
     await searchOnce(ctx, queries[0]!, false);

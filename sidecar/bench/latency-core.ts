@@ -231,6 +231,18 @@ export function defaultCollections(defaults: readonly string[], all: readonly st
   return defaults.length > 0 ? [...defaults] : [...all];
 }
 
+/**
+ * `--collections`: unset searches what the service would, `none` passes no filter at
+ * all (QMD then scans vectors once, unfiltered), and a comma list names them.
+ */
+export function chooseCollections(raw: string | undefined, service: readonly string[]): string[] | undefined {
+  if (raw === undefined) return [...service];
+  if (raw === "none") return undefined;
+  const named = raw.split(",").map((c) => c.trim()).filter((c) => c !== "");
+  if (named.length === 0) throw new Error("--collections takes a comma list or none");
+  return named;
+}
+
 const fmt = (v: number | undefined): string => (v === undefined ? "" : v >= 100 ? v.toFixed(0) : v.toFixed(1));
 
 /** A Markdown table: one row per group, p50/p95 per metric. */
