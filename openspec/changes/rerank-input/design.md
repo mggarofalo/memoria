@@ -54,6 +54,14 @@ Head 15 and depth 30 are the cheapest point on the dev curve that passes gate R 
 
 `candidateLimit` is documented as the number of candidates passed to the reranker, so a request that sets it has all of them scored (still cleaned). The sidecar itself sets it for filtered searches that fetch more than 40, which keeps their behaviour.
 
+### Held-out result and latency
+
+Run once, through the implementation (`openBackend` with `rerankInput: "shaped"`), on the test split against the recorded default runs:
+
+- **Gate R, Opus-judged:** 115 queries, nDCG@10 0.744 against 0.732, ΔnDCG@10 +0.012 (95% CI −0.001 to +0.026), 9 queries regressed and 24 improved. Passes.
+- **Judge-free known-item test:** MRR@10 of each query's source document, reported as an estimate. See the PR for the final count.
+- **Latency,** `bench/latency.ts`, the 24 benchmark queries, cold cache, concurrency 1, four rounds alternating `qmd` and `shaped` so that other GPU work fell on both alike (the GPU was shared throughout, so absolute times run about twice the quiet baseline): rerank p50 17.3 s to 13.5 s, a paired speedup of 1.27×; whole search p50 17.6 s to 14.1 s (1.24×), p95 23.3 s to 17.8 s. These queries send 23 documents instead of 37 and 1.63× fewer characters; time falls less than tokens because each document also costs a fixed share.
+
 ## Risks / Trade-offs
 
 - **Unscored candidates score 0.** A caller with a positive `minScore` gets fewer results. Before, every returned candidate had a reranker score. The scores of scored candidates are unchanged in meaning.
