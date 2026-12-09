@@ -156,9 +156,14 @@ export interface TapEvent {
   promptMs: number;
 }
 
-/** The tap's events that fall inside [from, to], as phases. Only meaningful with one search in flight. */
+/**
+ * The tap's calls that start inside [from, to], as phases. Only meaningful with one
+ * search in flight. Matched on start alone: the tap and the benchmark are separate
+ * processes, and their clocks disagree by milliseconds, so a call's end can land just
+ * past the search's.
+ */
 export function tapPhases(events: readonly TapEvent[], from: number, to: number): TapPhases {
-  const inside = events.filter((e) => e.start >= from && e.end <= to);
+  const inside = events.filter((e) => e.start >= from && e.start <= to);
   const tokenizing = inside.filter((e) => e.path === "/tokenize" || e.path === "/detokenize");
   const completing = inside.filter((e) => e.path === "/completion");
   return {

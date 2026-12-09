@@ -87,9 +87,10 @@ test("unionMs counts overlapping time once", () => {
 
 const ev = (path: string, start: number, end: number, promptTokens = 0, promptMs = 0): TapEvent => ({ path, start, end, promptTokens, promptMs });
 
-test("tapPhases keeps only calls inside the window and splits tokenizing from scoring", () => {
-  const events = [ev("/health", 0, 1), ev("/tokenize", 100, 110), ev("/tokenize", 105, 120), ev("/detokenize", 125, 130), ev("/completion", 130, 1130, 900, 1500), ev("/completion", 2000, 2100, 5, 5)];
-  assert.deepEqual(tapPhases(events, 100, 1200), { tokenizeMs: 25, completionMs: 1000, completionCalls: 1, tokenizeCalls: 3, promptTokens: 900, promptMsSum: 1500 });
+test("tapPhases keeps only calls that start inside the window and splits tokenizing from scoring", () => {
+  const events = [ev("/health", 0, 1), ev("/tokenize", 99, 110), ev("/tokenize", 100, 110), ev("/tokenize", 105, 120), ev("/detokenize", 125, 130), ev("/completion", 130, 1205, 900, 1500), ev("/completion", 1201, 2100, 5, 5)];
+  // The first /completion ends past the window: the tap's clock is another process's.
+  assert.deepEqual(tapPhases(events, 100, 1200), { tokenizeMs: 25, completionMs: 1075, completionCalls: 1, tokenizeCalls: 3, promptTokens: 900, promptMsSum: 1500 });
 });
 
 test("completionTimings sums per-prompt timings and ignores what has none", () => {
