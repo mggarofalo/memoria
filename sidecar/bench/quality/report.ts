@@ -21,12 +21,24 @@ export function summarizeRun(scores: ReadonlyMap<string, QueryScores>): RunSumma
   return summarizeScores([...scores.values()]);
 }
 
-export function compareRuns(baseline: ReadonlyMap<string, QueryScores>, candidate: ReadonlyMap<string, QueryScores>, options?: GateOptions): GateResult {
-  const ndcg = (m: ReadonlyMap<string, QueryScores>) => new Map([...m].map(([id, s]) => [id, s.ndcg10]));
-  return relevanceGate(ndcg(baseline), ndcg(candidate), options);
+/** The per-query metrics a gate can compare, with the names the tables print. */
+export const GATE_METRICS = { ndcg10: "nDCG@10", mrr: "MRR@10" } as const;
+export type GateMetric = keyof typeof GATE_METRICS;
+
+/** Gates on nDCG@10 by default; known-item runs gate on MRR@10, since they have one right answer. */
+export function compareRuns(baseline: ReadonlyMap<string, QueryScores>, candidate: ReadonlyMap<string, QueryScores>, options?: GateOptions, metric: GateMetric = "ndcg10"): GateResult {
+  const pick = (m: ReadonlyMap<string, QueryScores>) => new Map([...m].map(([id, s]) => [id, s[metric]]));
+  return relevanceGate(pick(baseline), pick(candidate), { metric: GATE_METRICS[metric], ...options });
 }
 
 const fmt = (v: number | null, digits = 3): string => (v === null ? "–" : v.toFixed(digits));
+
+/** Known-item runs have no grades to show, so their table drops nDCG and judged@10. */
+export function knownTable(rows: ReadonlyArray<{ config: string; split: string; summary: RunSummary }>): string {
+  const lines = ["| config | split | queries | MRR@10 | Recall@10 | Recall@40 |", "|---|---|---:|---:|---:|---:|"];
+  for (const { config, split, summary: s } of rows) lines.push(`| ${config} | ${split} | ${s.queries} | ${fmt(s.mrr)} | ${fmt(s.recall10)} | ${fmt(s.recall40)} |`);
+  return lines.join("\n");
+}
 
 export function summaryTable(rows: ReadonlyArray<{ config: string; split: string; summary: RunSummary }>): string {
   const lines = ["| config | split | queries | nDCG@10 | MRR@10 | Recall@10 | Recall@40 | judged@10 |", "|---|---|---:|---:|---:|---:|---:|---:|"];
@@ -36,8 +48,8 @@ export function summaryTable(rows: ReadonlyArray<{ config: string; split: string
   return lines.join("\n");
 }
 
-export function gateTable(rows: ReadonlyArray<{ baseline: string; candidate: string; split: string; gate: GateResult }>): string {
-  const lines = ["| baseline → candidate | split | queries | mean ΔnDCG@10 | 95% CI | regressed / improved | gate |", "|---|---|---:|---:|---|---:|---|"];
+export function gateTable(rows: ReadonlyArray<{ baseline: string; candidate: string; split: string; gate: GateResult }>, metric: GateMetric = "ndcg10"): string {
+  const lines = [`| baseline → candidate | split | queries | mean Δ${GATE_METRICS[metric]} | 95% CI | regressed / improved | gate |`, "|---|---|---:|---:|---|---:|---|"];
   for (const { baseline, candidate, split, gate: g } of rows) {
     const sign = g.meanDelta >= 0 ? "+" : "";
     lines.push(`| ${baseline} → ${candidate} | ${split} | ${g.queries} | ${sign}${g.meanDelta.toFixed(4)} | [${g.lower.toFixed(4)}, ${g.upper.toFixed(4)}] | ${g.regressed} / ${g.improved} | ${g.pass ? "pass" : "fail"} |`);

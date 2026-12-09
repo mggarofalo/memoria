@@ -1,8 +1,9 @@
 /**
  * The relevance gate: may a candidate configuration replace the baseline?
  *
- * It passes when both hold over the queries both runs answered:
- * - the lower end of a 95% paired-bootstrap interval on mean ΔnDCG@10 is at least
+ * It compares one per-query metric (nDCG@10 for judged queries, MRR@10 for known items)
+ * and passes when both hold over the queries both runs answered:
+ * - the lower end of a 95% paired-bootstrap interval on the mean Δ is at least
  *   `maxLoss` below zero (default −0.01), so a real loss bigger than that is unlikely;
  * - queries that got clearly worse (Δ < −`regressionMargin`) do not outnumber those that
  *   got clearly better, so an average held up by a few wins cannot hide many losses.
@@ -16,6 +17,8 @@ export interface GateOptions {
   regressionMargin?: number;
   resamples?: number;
   seed?: number;
+  /** The metric's name, for the reasons a gate fails. */
+  metric?: string;
 }
 
 export interface GateResult {
@@ -61,7 +64,7 @@ export function pairedBootstrap(deltas: readonly number[], resamples = 10_000, s
   return { mean: deltas.reduce((a, b) => a + b, 0) / n, lower: quantile(means, 0.025), upper: quantile(means, 0.975) };
 }
 
-/** Pairs per-query nDCG@10 by query id; a query missing or undefined on either side is left out. */
+/** Pairs a per-query metric by query id; a query missing or undefined on either side is left out. */
 export function pairedDeltas(baseline: ReadonlyMap<string, number | null>, candidate: ReadonlyMap<string, number | null>): number[] {
   const deltas: number[] = [];
   for (const [id, before] of baseline) {
@@ -75,12 +78,13 @@ export function pairedDeltas(baseline: ReadonlyMap<string, number | null>, candi
 export function relevanceGate(baseline: ReadonlyMap<string, number | null>, candidate: ReadonlyMap<string, number | null>, options: GateOptions = {}): GateResult {
   const maxLoss = options.maxLoss ?? 0.01;
   const margin = options.regressionMargin ?? 0.05;
+  const metric = options.metric ?? "nDCG@10";
   const deltas = pairedDeltas(baseline, candidate);
   const { mean, lower, upper } = pairedBootstrap(deltas, options.resamples, options.seed);
   const regressed = deltas.filter((d) => d < -margin).length;
   const improved = deltas.filter((d) => d > margin).length;
   const reasons: string[] = [];
-  if (lower < -maxLoss) reasons.push(`95% lower bound of ΔnDCG@10 is ${lower.toFixed(4)}, below −${maxLoss}`);
+  if (lower < -maxLoss) reasons.push(`95% lower bound of Δ${metric} is ${lower.toFixed(4)}, below −${maxLoss}`);
   if (regressed > improved) reasons.push(`${regressed} queries regressed by more than ${margin} but only ${improved} improved`);
   return { pass: reasons.length === 0, queries: deltas.length, meanDelta: mean, lower, upper, regressed, improved, reasons };
 }

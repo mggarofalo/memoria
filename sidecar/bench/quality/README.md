@@ -11,6 +11,7 @@ Only code lives here. The query set, the recorded runs and the judgments hold tr
 | `types.ts` | The shapes of queries, runs and judgments. |
 | `metrics.ts` | nDCG@10 with gain 2^g − 1, MRR@10, Recall@10 and Recall@40. MRR and recall count a grade of 2 or more as relevant. An unjudged document counts as 0, and `judged@10` says how often that happened. |
 | `gate.ts` | The relevance gate, described below. |
+| `known.ts` | The judge-free test. A known-item query's source document, and any document the issuing session opened after a mined search, count as right answers that no judge graded. It also measures the judge: the share of known source documents it graded 2 or more. |
 | `kappa.ts` | Cohen's kappa, unweighted, linear or quadratic, for agreement between two judges. |
 | `split.ts` | Dev/test assignment from a hash of each query's group: 60% dev, 40% test. Near-duplicate queries share a group, so they land on the same side. |
 | `pool.ts` | Pools each configuration's top 20 per query. It also handles leakage: a mined query is never judged against the session that issued it. |
@@ -19,16 +20,23 @@ Only code lives here. The query set, the recorded runs and the judgments hold tr
 | `report.ts` | Per-query scores, summaries, and the Markdown tables. |
 | `run-configs.ts` | CLI. Runs configurations over a query set on a real index through a worker. |
 | `judge-cli.ts` | CLI. Grades pools with `claude -p`. It uses no tools, no MCP servers and no settings, and saves no session, so the judge's own transcripts never land in the corpus. |
-| `score-cli.ts` | CLI. Prints the metric table, the gate rows and the judges' agreement. |
+| `score-cli.ts` | CLI. Prints the judged, known-item and behavioural tables with their gate rows, the judges' agreement, and how the judge graded the known source documents. |
 
 ## The gate
 
-A candidate passes against a baseline when both of these hold over the queries both runs answered:
+The same rule runs on two metrics:
 
-1. **No real loss.** The lower end of a 95% paired-bootstrap interval on mean ΔnDCG@10 is −0.01 or higher. The bootstrap uses 10,000 resamples with a fixed seed.
-2. **Losses don't outnumber gains.** Queries that dropped by more than 0.05 nDCG@10 are no more numerous than queries that gained by more than 0.05.
+- **nDCG@10 from the LLM grades**, over every query;
+- **MRR@10 of the known documents**, over the known-item queries. No judge is involved, so this half can't be fooled by a judge that is wrong.
+
+On each one, a candidate passes against a baseline when both of these hold over the queries both runs answered:
+
+1. **No real loss.** The lower end of a 95% paired-bootstrap interval on the mean Δ is −0.01 or higher. The bootstrap uses 10,000 resamples with a fixed seed.
+2. **Losses don't outnumber gains.** Queries that dropped by more than 0.05 are no more numerous than queries that gained by more than 0.05.
 
 Both thresholds are parameters (`GateOptions`). Read the gate on the **test** split, and tune on dev.
+
+Behavioural positives (documents a session opened right after a search) are scored the same way as known items when a query has them. They are few, so read them as a check, not a gate.
 
 ## Running it
 
@@ -56,6 +64,8 @@ One JSON object per line:
 {"id": "real-000", "kind": "real", "query": "...", "intent": "...", "group": "...", "split": "dev", "excludeSessions": ["<session id>"]}
 {"id": "ki-codex-001", "kind": "known-item", "query": "...", "group": "ki-codex-001", "split": "test", "target": "codex-sessions/<path>"}
 ```
+
+A mined query may also carry `"positives": ["claude-sessions/<path>", ...]`: the documents its session opened right after the search.
 
 `kind` is one of:
 

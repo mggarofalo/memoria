@@ -25,6 +25,11 @@ export interface QualityQuery {
   excludeSessions?: string[];
   /** For a known-item query, the document it was written from. */
   target?: string;
+  /**
+   * For a mined query, the documents the issuing session opened right after the search:
+   * behavioural positives, which no judge graded.
+   */
+  positives?: string[];
 }
 
 /** One retrieved document, as a run records it. */

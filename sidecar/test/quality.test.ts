@@ -10,7 +10,8 @@ import { inParallel, judgeQuery, stratifiedSample, unjudged } from "../bench/qua
 import { cohenKappa } from "../bench/quality/kappa.ts";
 import { gain, judgedAt, mean, ndcgAt, recallAt, reciprocalRank, scoreQuery, summarizeScores } from "../bench/quality/metrics.ts";
 import { buildPools, frontmatterSession, leaks, rankedDocs, type PoolEntry } from "../bench/quality/pool.ts";
-import { compareRuns, gateTable, scoreRun, summarizeRun, summaryTable } from "../bench/quality/report.ts";
+import { judgeAccuracy, knownDocs, knownQrels } from "../bench/quality/known.ts";
+import { compareRuns, gateTable, knownTable, scoreRun, summarizeRun, summaryTable } from "../bench/quality/report.ts";
 import { assignSplits, splitFor } from "../bench/quality/split.ts";
 import type { Judgment, QualityQuery, Qrels, RunHit, RunRecord } from "../bench/quality/types.ts";
 import { tempDir } from "./helpers.ts";
@@ -377,4 +378,50 @@ test("compareRuns gates on nDCG@10, and the tables format every row", () => {
   const summary = summaryTable([{ config: "default", split: "dev", summary: summarizeRun(scores(1)) }, { config: "empty", split: "test", summary: summarizeScores([]) }]);
   assert.match(summary, /\| default \| dev \| 10 \| 1\.000 \| 1\.000 \| 1\.000 \| 1\.000 \| 1\.00 \|/);
   assert.match(summary, /\| empty \| test \| 0 \| – \| – \| – \| – \| – \|/);
+});
+
+test("known documents come from a target and behavioural positives, without duplicates", () => {
+  assert.deepEqual(knownDocs({ target: "c/a.md", positives: ["c/a.md", "c/b.md"] }), ["c/a.md", "c/b.md"]);
+  assert.deepEqual(knownDocs({}), []);
+  const queries: QualityQuery[] = [
+    { id: "k1", kind: "known-item", query: "a", group: "k1", target: "c/a.md" },
+    { id: "r1", kind: "real", query: "b", group: "r1", positives: ["c/b.md"] },
+    { id: "r2", kind: "real", query: "c", group: "r2" },
+  ];
+  const qrels = knownQrels(queries);
+  assert.deepEqual([...qrels.keys()], ["k1", "r1"]);
+  assert.equal(qrels.get("k1")!.get("c/a.md"), 3);
+});
+
+test("judgeAccuracy counts how the judge graded documents known to be right", () => {
+  const queries: QualityQuery[] = [
+    { id: "k1", kind: "known-item", query: "a", group: "k1", target: "c/a.md" },
+    { id: "k2", kind: "known-item", query: "b", group: "k2", target: "c/b.md" },
+    { id: "k3", kind: "known-item", query: "c", group: "k3", target: "c/c.md" },
+  ];
+  const judgments: Judgment[] = [
+    { queryId: "k1", doc: "c/a.md", grade: 3, judge: "primary" },
+    { queryId: "k2", doc: "c/b.md", grade: 1, judge: "primary" },
+    { queryId: "k3", doc: "c/c.md", grade: 3, judge: "second" },
+  ];
+  assert.deepEqual(judgeAccuracy(queries, judgments), { graded: 2, ungraded: 1, byGrade: [0, 1, 0, 1], relevantShare: 0.5 });
+  assert.equal(judgeAccuracy(queries, []).relevantShare, null);
+});
+
+test("known-item runs gate on MRR@10 and print a table without grades", () => {
+  const queries: QualityQuery[] = Array.from({ length: 10 }, (_, i) => ({ id: `k${i}`, kind: "known-item", query: "q", group: `k${i}`, split: "test", target: "c/a.md" }));
+  const hit = (doc: string): RunHit => ({ doc, title: doc, score: 1, chunk: "", session: null });
+  const runs: RunRecord[] = queries.flatMap((q) => [
+    { config: "base", queryId: q.id, tookMs: 1, hits: [hit("c/a.md")] },
+    { config: "cand", queryId: q.id, tookMs: 1, hits: [hit("c/x.md"), hit("c/a.md")] },
+  ]);
+  const qrels = knownQrels(queries);
+  const base = scoreRun(queries, runs, qrels, "base", "test");
+  const cand = scoreRun(queries, runs, qrels, "cand", "test");
+  const gate = compareRuns(base, cand, undefined, "mrr");
+  assert.equal(gate.pass, false);
+  close(gate.meanDelta, -0.5);
+  assert.match(gate.reasons.join(), /ΔMRR@10/);
+  assert.match(gateTable([{ baseline: "base", candidate: "cand", split: "test", gate }], "mrr"), /mean ΔMRR@10/);
+  assert.match(knownTable([{ config: "cand", split: "test", summary: summarizeRun(cand) }]), /\| cand \| test \| 10 \| 0\.500 \| 1\.000 \| 1\.000 \|/);
 });
