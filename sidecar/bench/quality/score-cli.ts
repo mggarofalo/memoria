@@ -2,7 +2,7 @@
  * Scores recorded runs against the judgments and applies the relevance gate.
  *
  *   node bench/quality/score-cli.ts --queries queries.jsonl --runs-dir runs/ --judgments judgments.jsonl \
- *     [--baseline default] [--split dev|test] [--kind real|bench|known-item] [--style keywords|question|recall|paraphrase]
+ *     [--baseline default] [--split dev|test|all] [--kind real|bench|known-item] [--style keywords|question|recall|paraphrase]
  *
  * Prints three sections, each with a metric table per configuration and split and a gate
  * row for every configuration against the baseline:
@@ -45,13 +45,14 @@ interface Section {
 }
 
 /** One block of output: the metric table per configuration and split, then the gate rows against the baseline. */
-function printSection({ title, queries, qrels, metric, table }: Section, runs: RunRecord[], configs: string[], splits: Split[], baseline: string): void {
+function printSection({ title, queries, qrels, metric, table }: Section, runs: RunRecord[], configs: string[], splits: ReadonlyArray<Split | "all">, baseline: string): void {
   const summaries = [];
   const gates = [];
   for (const split of splits) {
-    const base = scoreRun(queries, runs, qrels, baseline, split);
+    const only = split === "all" ? undefined : split;
+    const base = scoreRun(queries, runs, qrels, baseline, only);
     for (const config of configs) {
-      const scores = scoreRun(queries, runs, qrels, config, split);
+      const scores = scoreRun(queries, runs, qrels, config, only);
       if (scores.size === 0) continue;
       summaries.push({ config, split, summary: summarizeRun(scores) });
       if (config !== baseline && base.size > 0) gates.push({ baseline, candidate: config, split, gate: compareRuns(base, scores, undefined, metric) });
@@ -84,7 +85,8 @@ function main(): number {
   const runs = readRunsDir(values["runs-dir"]);
   const judgments = readJsonl<Judgment>(values.judgments);
   const configs = [...new Set(runs.map((r) => r.config))].sort((a, b) => Number(b === baseline) - Number(a === baseline) || a.localeCompare(b));
-  const splits: Split[] = values.split ? [values.split as Split] : ["dev", "test"];
+  // "all" reads dev and test together: more queries, a narrower interval, but the gate is no longer held out.
+  const splits: Array<Split | "all"> = values.split ? [values.split as Split | "all"] : ["dev", "test"];
 
   const withTarget = queries.filter((q) => q.target);
   const withPositives = queries.filter((q) => q.positives?.length);
