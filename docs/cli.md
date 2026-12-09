@@ -11,7 +11,7 @@ Install scripts verify the archive's SHA-256 against the release's `checksums.tx
 Linux and macOS:
 
 ```sh
-curl --proto '=https' -fsSLO https://raw.githubusercontent.com/mggarofalo/memoria/v1.2.3/install.sh
+curl --proto '=https' -fsSLO https://raw.githubusercontent.com/mggarofalo/memoria/v1.2.3/scripts/install/install.sh
 less install.sh
 sh install.sh --version v1.2.3
 ```
@@ -19,12 +19,21 @@ sh install.sh --version v1.2.3
 Windows:
 
 ```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/mggarofalo/memoria/v1.2.3/install.ps1 -OutFile install.ps1
+Invoke-WebRequest https://raw.githubusercontent.com/mggarofalo/memoria/v1.2.3/scripts/install/install.ps1 -OutFile install.ps1
 Get-Content install.ps1
 pwsh -File install.ps1 -Version v1.2.3
 ```
 
 Replace `v1.2.3` with the release you want. The options are `--prefix DIR` and `-InstallDir DIR`. On Windows, `-NoPathUpdate` leaves your PATH alone.
+
+The scripts moved after v0.1.1. Take each one from the path its release has:
+
+| Release | Linux and macOS | Windows |
+|---|---|---|
+| v0.1.0, v0.1.1 | `<tag>/install.sh` | `<tag>/install.ps1` |
+| Later releases | `<tag>/scripts/install/install.sh` | `<tag>/scripts/install/install.ps1` |
+
+Each path is relative to `https://raw.githubusercontent.com/mggarofalo/memoria/`.
 
 ### Without a script
 

@@ -23,8 +23,8 @@ pre-commit:
               - "sidecar/openapi.json"
               - "*.slnx"
               - "Directory.Build.props"
-              - "CodeMetricsConfig.txt"
-              - "coverage.runsettings"
+              - ".config/CodeMetricsConfig.txt"
+              - ".config/coverage.runsettings"
             run: >-
               dotnet format Memoria.slnx --verify-no-changes &&
               dotnet build Memoria.slnx -p:TreatWarningsAsErrors=true --nologo --verbosity quiet &&

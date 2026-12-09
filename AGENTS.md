@@ -107,20 +107,20 @@ The only version in this repository is a `vX.Y.Z` tag, computed from Conventiona
 
 | Gate | C# | TypeScript (sidecar, worker, scripts/release) | Go (cli) |
 |---|---|---|---|
-| Cyclomatic complexity, per function | CA1502, a build error. Limit in `CodeMetricsConfig.txt` | ESLint `complexity`. Limit in `eslint.config.mjs` | golangci-lint `gocyclo`. Limit in `cli/.golangci.yml` |
+| Cyclomatic complexity, per function | CA1502, a build error. Limit in `.config/CodeMetricsConfig.txt` | ESLint `complexity`. Limit in `eslint.config.mjs` | golangci-lint `gocyclo`. Limit in `cli/.golangci.yml` |
 | Coverage | **Branch**. `scripts/coverage-dotnet.sh` merges both test projects | **Branch and line**. `npm run test:coverage` in each package, limits in its `.c8rc.json` | **Statement**, not branch. `scripts/coverage-go.sh` |
 | Promises nobody awaits | Partly: CS4014, for an unawaited call inside an async method, is an error under `TreatWarningsAsErrors` | Sidecar and worker: type-aware ESLint `no-floating-promises`, `no-misused-promises` and `await-thenable`, in `eslint.config.mjs` | Not applicable |
 | Mutation (the mutation runner, never a hook) | Stryker.NET, `stryker/*.json` | StrykerJS, `stryker*.json` in `sidecar/` and `worker/` | Gremlins, `cli/.gremlins.yaml` |
 
 - **Limits:** complexity 10 per function, and coverage 90 percent or better. Never loosen a limit; tighten it when the code allows.
-- **Generated code is excluded,** and nothing else: `cli/internal/api/client.gen.go`, and source-generated C# (`coverage.runsettings`). Do not add `CompilerGeneratedAttribute` to the coverage exclusions: async methods compile to state machines that carry it, so it silently removes real code.
+- **Generated code is excluded,** and nothing else: `cli/internal/api/client.gen.go`, and source-generated C# (`.config/coverage.runsettings`). Do not add `CompilerGeneratedAttribute` to the coverage exclusions: async methods compile to state machines that carry it, so it silently removes real code.
 - **Node coverage uses c8 with `all`,** so a source file no test loads counts as uncovered instead of vanishing (`sidecar/src/main.ts`). Only type-only files are left out (`sidecar/src/llm/types.ts`). V8 cannot see branches inside a function that never runs, so a file can read 100 percent of branches on 53 percent of lines (`sidecar/src/store.ts`, which only the integration tests reach). That is why line coverage is gated too. The integration tests have a line gate of their own, in `sidecar/.c8rc.integration.json`, as they are what reach the store and the SDK-facing code.
 - **Go's blocking gate is statement coverage, not branch coverage.** Go's tooling has no native branch metric. `gobco` measures real branches but handles one package at a time, cannot exclude generated files, and has no threshold, so `scripts/coverage-go-branch.sh` wraps it as a report with no threshold, run by hand (`Go Branch Coverage (report)` in `mutation.yml`). The job fails when a package could not be counted. Tests that read files outside the module find them through `repoPath`, because gobco runs them on a copy of the module alone.
-- **The CA1502 config file must be named exactly `CodeMetricsConfig.txt`.** With any other name the rule passes without checking anything.
+- **The CA1502 config file must be named exactly `CodeMetricsConfig.txt`.** It lives in `.config/`, which `Directory.Build.props` names. With any other name the rule passes without checking anything.
 
 ### Git hooks
 
-`lefthook.yml` runs on pre-commit, scoped to the language you staged: format, lint, complexity, and tests. The TypeScript and Go tests run with their coverage gates. The C# tests run without coverage collection, which made a commit take four minutes, and CI's Build & Test keeps the C# coverage gate. A commit that changes only docs, skills or a package README runs the tests that hold them to the code. The hook warns, without stopping the commit, when the local Node is older than `package.json`'s engines. Mutation testing never runs in a hook. `git commit --no-verify` exists for emergencies; CI runs the same gates.
+`.config/lefthook.yml` runs on pre-commit, scoped to the language you staged: format, lint, complexity, and tests. The TypeScript and Go tests run with their coverage gates. The C# tests run without coverage collection, which made a commit take four minutes, and CI's Build & Test keeps the C# coverage gate. A commit that changes only docs, skills or a package README runs the tests that hold them to the code. The hook warns, without stopping the commit, when the local Node is older than `package.json`'s engines. Mutation testing never runs in a hook. `git commit --no-verify` exists for emergencies; CI runs the same gates.
 
 Most of a TypeScript job's time is its tests. Measured on Windows, for the sidecar: typecheck 2.5 s, ESLint 3.6 s and `test:coverage` 14 s. For the worker: 1.7 s, 2.0 s and 11 s. ESLint took 0.4 s in each before the type-aware rules, which have it build the TypeScript program itself.
 
@@ -169,7 +169,7 @@ clients (Claude Code / CLI / scripts)
 | `deploy/` | `compose.yaml` for the API host: the API and the sidecar, with no published sidecar port; `windows/MemoriaService.psm1`, used by the worker's Windows service scripts |
 | `Dockerfile` | `Memoria.Api` only. `sidecar/Dockerfile` is the sidecar's image, with no llama.cpp binaries (docs/deployment.md) |
 | `scripts/e2e/` | The real CLI against a real API and sidecar on a throwaway index. See its README. Extend it when a change crosses those boundaries |
-| `install.sh`, `install.ps1` | CLI installers; they consume the release assets described in `docs/cli.md` |
+| `scripts/install/install.sh`, `scripts/install/install.ps1` | CLI installers; they consume the release assets described in `docs/cli.md` |
 | `openspec/` | Specs (`specs/<capability>/spec.md`), proposed and archived changes, and `config.yaml`. Generated by `openspec init`; edit the specs and changes, not the generated layout |
 | `.agents/skills/`, `.claude/skills/openspec-*` | The OpenSpec agent skills, generated by `openspec init` (the `.claude` entries are symlinks). Don't hand-edit; refresh with `openspec update` |
 | `docs/` | Plane workflow (`plane.md`), API configuration (`configuration.md`), deployment (`deployment.md`), inference workers (`workers.md`), releases (`releasing.md`), the CLI (`cli.md`), migrating a local QMD setup (`migration.md`) |

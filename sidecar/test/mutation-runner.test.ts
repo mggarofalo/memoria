@@ -8,7 +8,7 @@ import { tempDir } from "./helpers.ts";
 
 test("a changed path selects the packages whose mutation it can change, and markdown selects none", () => {
   assert.deepEqual(packagesFor(["src/Memoria.Core/Redaction/Rules.cs"]), ["dotnet"]);
-  assert.deepEqual(packagesFor(["tests/Memoria.Api.Tests/X.cs", "stryker/core.json", "dotnet-tools.json"]), ["dotnet"]);
+  assert.deepEqual(packagesFor(["tests/Memoria.Api.Tests/X.cs", "stryker/core.json", ".config/dotnet-tools.json"]), ["dotnet"]);
   assert.deepEqual(packagesFor(["stryker/shards.json", "scripts/mutation-dotnet-shards.mjs"]), ["dotnet"]);
   assert.deepEqual(packagesFor(["sidecar/src/store.ts", "scripts/mutation-shard.mts"]), ["sidecar"]);
   assert.deepEqual(packagesFor(["worker/test/main.test.ts"]), ["worker"]);

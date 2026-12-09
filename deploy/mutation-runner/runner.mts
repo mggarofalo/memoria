@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 export const PACKAGES = ["dotnet", "sidecar", "worker", "cli"] as const;
 export type Package = (typeof PACKAGES)[number];
 
-const DOTNET_FILES = new Set(["dotnet-tools.json", "Memoria.slnx", "Directory.Build.props", "scripts/mutation-dotnet.sh", "scripts/mutation-dotnet-shards.mjs"]);
+const DOTNET_FILES = new Set([".config/dotnet-tools.json", "Memoria.slnx", "Directory.Build.props", "scripts/mutation-dotnet.sh", "scripts/mutation-dotnet-shards.mjs"]);
 // StrykerJS and its runner come from the root package, and both packages run under the one script.
 const NODE_FILES = new Set(["package.json", "package-lock.json", "scripts/mutation-js.sh"]);
 

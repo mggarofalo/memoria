@@ -62,9 +62,9 @@ jobs:
               - .editorconfig
               - .gitattributes
               - .spectral.yaml
-              - CodeMetricsConfig.txt
-              - coverage.runsettings
-              - dotnet-tools.json
+              - .config/CodeMetricsConfig.txt
+              - .config/coverage.runsettings
+              - .config/dotnet-tools.json
               - scripts/coverage-dotnet.sh
               - tools/**
               - scripts/redaction-report.sh
@@ -105,8 +105,7 @@ jobs:
               - .agents/skills/**
               - .codex/skills/**
               - src/Memoria.Api/openapi.json
-              - install.sh
-              - install.ps1
+              - scripts/install/**
               - sidecar/**
               - worker/**
               - deploy/windows/**
