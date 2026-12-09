@@ -7,6 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -355,10 +356,14 @@ const SECRET = "Xk29vQmB7fLp3ZtRw";
 const DRAIN_MS = 1_000;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function sidecar(dbPath: string): Promise<{ base: string; child: ChildProcess; exited: Promise<number | null>; output: () => string }> {
+/** Preloaded to hold a scan open until it is asked to stop: see the fixture. */
+const holdScan = fileURLToPath(new URL("./fixtures/hold-scan.ts", import.meta.url));
+
+/** With `hold`, the sidecar's scan holds before the document named `at`, after creating `marker`. */
+async function sidecar(dbPath: string, hold?: { at: string; marker: string }): Promise<{ base: string; child: ChildProcess; exited: Promise<number | null>; output: () => string }> {
   const port = await freePort();
-  const child = spawn(process.execPath, [mainEntry], {
-    env: { ...process.env, MEMORIA_QMD_DB_PATH: dbPath, MEMORIA_QMD_PORT: String(port), MEMORIA_QMD_WARMUP: "0", MEMORIA_QMD_SECRET: SECRET, MEMORIA_QMD_SHUTDOWN_DRAIN_MS: String(DRAIN_MS), MEMORIA_QMD_REINDEX_DEBOUNCE_MS: "0" },
+  const child = spawn(process.execPath, [...(hold ? ["--import", holdScan] : []), mainEntry], {
+    env: { ...process.env, ...(hold ? { MEMORIA_TEST_HOLD_AT: hold.at, MEMORIA_TEST_HOLD_MARKER: hold.marker } : {}), MEMORIA_QMD_DB_PATH: dbPath, MEMORIA_QMD_PORT: String(port), MEMORIA_QMD_WARMUP: "0", MEMORIA_QMD_SECRET: SECRET, MEMORIA_QMD_SHUTDOWN_DRAIN_MS: String(DRAIN_MS), MEMORIA_QMD_REINDEX_DEBOUNCE_MS: "0" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
@@ -383,13 +388,16 @@ async function jobState(base: string, id: string): Promise<{ state: string; resu
 test("SIGTERM mid-scan stops the scan within the drain, keeps the job queued, and the next start finishes it", { skip: posixOnly, timeout: 600_000 }, async () => {
   const { dbPath, corpus } = await index();
   await changeAll(corpus, "Changed before the stop.");
-  const first = await sidecar(dbPath);
+  // The scan holds halfway, until the signal asks it to stop, so the signal always comes mid-scan.
+  const marker = path.join(path.dirname(dbPath), "scan-held");
+  const first = await sidecar(dbPath, { at: `s-${String(DOCUMENTS / 2).padStart(5, "0")}.md`, marker });
   let id: string;
   try {
     const queued = await fetch(`${first.base}/reindex`, { method: "POST", headers: auth, body: JSON.stringify({ embed: false }) });
     id = ((await queued.json()) as { job: { id: string } }).job.id;
-    for (let waited = 0; (await jobState(first.base, id)).state !== "running" && waited < 10_000; waited += 20) await sleep(20);
-    await sleep(300);
+    for (let waited = 0; !existsSync(marker) && waited < 60_000; waited += 20) await sleep(20);
+    assert.ok(existsSync(marker), "the scan reached the document it holds at");
+    assert.equal((await jobState(first.base, id)).state, "running");
     // Health answers while the scan runs, the signal included.
     const t = performance.now();
     assert.equal((await fetch(`${first.base}/health`)).status, 200);
