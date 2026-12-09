@@ -51,25 +51,30 @@ function Test-AbsolutePath([string]$Path) {
     return $Path.StartsWith('/')
 }
 
-# Adds a directory to a user variable without damaging it. The usual
-# [Environment]::GetEnvironmentVariable returns the expanded value, and writing that
-# back destroys every %VAR% entry and turns REG_EXPAND_SZ into REG_SZ.
+# Adds a directory to a user variable without damaging it, and returns whether it
+# changed anything. The usual [Environment]::GetEnvironmentVariable returns the
+# expanded value, and writing that back destroys every %VAR% entry and turns
+# REG_EXPAND_SZ into REG_SZ.
 function Add-ToUserPath([string]$Directory, [string]$Name) {
     $Key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {
         $Current = $Key.GetValue($Name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         if (($Current -split ';') -contains $Directory) {
-            return
+            return $false
         }
         $Updated = if ($Current) { "$($Current.TrimEnd(';'));$Directory" } else { $Directory }
         $Key.SetValue($Name, $Updated, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        return $true
     } finally {
         $Key.Dispose()
     }
-    # Writing the registry directly tells nobody. Setting a variable through this API
-    # broadcasts the change, so new terminals see the new value. PowerShell turns $null
-    # into an empty string here, which would leave the variable behind, so it is then
-    # deleted from the registry.
+}
+
+# Writing the registry directly tells nobody. Setting a variable through this API
+# broadcasts the change, so new terminals see the new value. PowerShell turns $null
+# into an empty string here, which would leave the variable behind, so it is then
+# deleted from the registry.
+function Send-EnvironmentChange {
     $RefreshName = 'MEMORIA_INSTALL_REFRESH'
     [Environment]::SetEnvironmentVariable($RefreshName, '1', 'User')
     $Key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
@@ -78,7 +83,6 @@ function Add-ToUserPath([string]$Directory, [string]$Name) {
     } finally {
         $Key.Dispose()
     }
-    Write-Info "Added $Directory to your user PATH. Restart your terminal to pick it up."
 }
 
 # Unpacks only the one expected entry, and refuses anything else about it that
@@ -208,7 +212,10 @@ try {
     Write-Info "Installed $Version to $Target"
 
     if (-not $NoPathUpdate) {
-        Add-ToUserPath $InstallDir $PathVariable
+        if (Add-ToUserPath $InstallDir $PathVariable) {
+            Send-EnvironmentChange
+            Write-Info "Added $InstallDir to your user PATH. Restart your terminal to pick it up."
+        }
     }
     Write-Info 'Next: memoria auth login --api-url https://your-server'
 } finally {
