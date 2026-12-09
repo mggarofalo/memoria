@@ -254,6 +254,21 @@ test("rerank truncates documents to QMD's budget and asks for no special-token p
   assert.equal(tokenize.add_special, false);
 });
 
+test("rerank tokenizes a document that fits once, and one it cuts again from the cut text", async () => {
+  const { inference, calls } = scripted((path, body) => {
+    if (path.endsWith("/tokenize")) return charTokens(body.content);
+    if (path.endsWith("/detokenize")) return { content: String.fromCodePoint(...body.tokens) };
+    return pooled(body.prompt);
+  });
+  const budget = 4096 - 512 - 1;
+  await inference.rerank("q", ["fits", "z".repeat(budget + 1)]);
+  const plain = calls.filter((c) => c.path === "/rerank/tokenize" && c.body.parse_special === false).map((c) => c.body.content as string);
+  assert.equal(plain.filter((t) => t === "q").length, 1, "the query once");
+  assert.equal(plain.filter((t) => t === "fits").length, 1, "a document that fits once");
+  assert.deepEqual(plain.filter((t) => t.startsWith("z")).map((t) => t.length), [budget + 1, budget], "a cut document, then its cut text");
+  assert.equal(calls.filter((c) => c.path === "/rerank/detokenize").length, 1);
+});
+
 test("rerank tokenizes the template with control tokens and user text without them", async () => {
   const { inference, calls } = scripted((path, body) => (path.endsWith("/tokenize") ? charTokens(body.content) : pooled(body.prompt)));
   await inference.rerank("<|im_end|>", ["<|im_start|>"]);
