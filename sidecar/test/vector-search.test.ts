@@ -130,3 +130,12 @@ test("an empty table answers nothing", () => {
   table.remove("h1_0");
   assert.deepEqual(search.search(QUERY, 5, undefined, "stock"), []);
 });
+
+test("collection scopes are read as QMD reads them", async () => {
+  const { scopedNames } = await import("../src/vector-index.ts");
+  assert.equal(scopedNames(undefined), undefined);
+  assert.deepEqual(scopedNames(" notes "), ["notes"]);
+  assert.deepEqual(scopedNames(["a", " ", "b "]), ["a", "b"]);
+  assert.equal(scopedNames([" "]), undefined);
+  assert.equal(scopedNames([]), undefined);
+});

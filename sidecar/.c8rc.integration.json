@@ -2,7 +2,7 @@
   "all": true,
   "src": ["src"],
   "include": ["src/**"],
-  "exclude": ["src/llm/types.ts"],
+  "exclude": ["src/llm/types.ts", "src/webassembly.d.ts"],
   "extension": [".ts"],
   "reporter": ["text"],
   "reports-dir": "coverage/integration",
