@@ -38,6 +38,8 @@ export interface Sample {
   rep: number;
   id: string;
   hits: number;
+  /** The hits' files, in order: what a change that should not alter results is checked against. */
+  files?: string[];
   stages: StageTimes;
   counters: Record<string, number>;
   tap?: TapPhases;
