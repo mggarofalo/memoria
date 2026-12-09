@@ -2,7 +2,7 @@
  * Scores recorded runs against the judgments and applies the relevance gate.
  *
  *   node bench/quality/score-cli.ts --queries queries.jsonl --runs-dir runs/ --judgments judgments.jsonl \
- *     [--baseline default] [--split dev|test] [--kind real|bench|known-item]
+ *     [--baseline default] [--split dev|test] [--kind real|bench|known-item] [--style keywords|question|recall|paraphrase]
  *
  * Prints three sections, each with a metric table per configuration and split and a gate
  * row for every configuration against the baseline:
@@ -13,10 +13,8 @@
  * documents, which are right answers by construction. Only aggregate numbers are
  * printed, never query or document text.
  */
-import { readdirSync } from "node:fs";
-import path from "node:path";
 import { parseArgs } from "node:util";
-import { latestRuns, qrelsFrom, readJsonl, readQueries } from "./io.ts";
+import { qrelsFrom, readJsonl, readQueries, readRunsDir } from "./io.ts";
 import { cohenKappa } from "./kappa.ts";
 import { judgeAccuracy, knownQrels } from "./known.ts";
 import { compareRuns, gateTable, knownTable, scoreRun, summarizeRun, summaryTable, type GateMetric } from "./report.ts";
@@ -76,15 +74,14 @@ function accuracy(queries: readonly QualityQuery[], judgments: readonly Judgment
 }
 
 function main(): number {
-  const { values } = parseArgs({ options: { queries: { type: "string" }, "runs-dir": { type: "string" }, judgments: { type: "string" }, baseline: { type: "string", default: "default" }, split: { type: "string" }, kind: { type: "string" } } });
+  const { values } = parseArgs({ options: { queries: { type: "string" }, "runs-dir": { type: "string" }, judgments: { type: "string" }, baseline: { type: "string", default: "default" }, split: { type: "string" }, kind: { type: "string" }, style: { type: "string" } } });
   if (!values.queries || !values["runs-dir"] || !values.judgments) {
     console.error("--queries, --runs-dir and --judgments are required");
     return 2;
   }
   const baseline = values.baseline!;
-  const queries = readQueries(values.queries).filter((q) => !values.kind || q.kind === values.kind);
-  const dir = values["runs-dir"];
-  const runs = latestRuns(readdirSync(dir).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readJsonl<RunRecord>(path.join(dir, f))));
+  const queries = readQueries(values.queries).filter((q) => (!values.kind || q.kind === values.kind) && (!values.style || q.style === values.style));
+  const runs = readRunsDir(values["runs-dir"]);
   const judgments = readJsonl<Judgment>(values.judgments);
   const configs = [...new Set(runs.map((r) => r.config))].sort((a, b) => Number(b === baseline) - Number(a === baseline) || a.localeCompare(b));
   const splits: Split[] = values.split ? [values.split as Split] : ["dev", "test"];

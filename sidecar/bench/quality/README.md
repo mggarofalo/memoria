@@ -12,6 +12,7 @@ Only code lives here. The query set, the recorded runs and the judgments hold tr
 | `metrics.ts` | nDCG@10 with gain 2^g − 1, MRR@10, Recall@10 and Recall@40. MRR and recall count a grade of 2 or more as relevant. An unjudged document counts as 0, and `judged@10` says how often that happened. |
 | `gate.ts` | The relevance gate, described below. |
 | `known.ts` | The judge-free test. A known-item query's source document, and any document the issuing session opened after a mined search, count as right answers that no judge graded. It also measures the judge: the share of known source documents it graded 2 or more. |
+| `controls.ts` | The judge's false-positive check. It plants an unrelated document (a random one, or another query's top hit) among a query's real results, and the judge grades the batch blind. The planted documents graded relevant give the false-positive rate. The real results, graded a second time, show how repeatable the judge is. |
 | `kappa.ts` | Cohen's kappa, unweighted, linear or quadratic, for agreement between two judges. |
 | `split.ts` | Dev/test assignment from a hash of each query's group: 60% dev, 40% test. Near-duplicate queries share a group, so they land on the same side. |
 | `pool.ts` | Pools each configuration's top 20 per query. It also handles leakage: a mined query is never judged against the session that issued it. |
@@ -19,7 +20,9 @@ Only code lives here. The query set, the recorded runs and the judgments hold tr
 | `judge.ts`, `judging.ts` | Judge prompts, grade parsing, batching, retries, and a sample spread over grades for the second judge. |
 | `report.ts` | Per-query scores, summaries, and the Markdown tables. |
 | `run-configs.ts` | CLI. Runs configurations over a query set on a real index through a worker. |
-| `judge-cli.ts` | CLI. Grades pools with `claude -p`. It uses no tools, no MCP servers and no settings, and saves no session, so the judge's own transcripts never land in the corpus. |
+| `judge-cli.ts` | CLI. Grades pools through `claude-call.ts`, so the judge's own transcripts never land in the corpus. |
+| `controls-cli.ts` | CLI. Runs the false-positive check and prints the rate and the retest agreement. |
+| `claude-call.ts` | The judges' transport: `claude -p` with no tools, no MCP servers and no settings, and no saved session. |
 | `score-cli.ts` | CLI. Prints the judged, known-item and behavioural tables with their gate rows, the judges' agreement, and how the judge graded the known source documents. |
 
 ## The gate
@@ -49,7 +52,8 @@ MEMORIA_QMD_EMBED_DIMENSIONS=1024 QMD_EMBED_MODEL=... QMD_RERANK_MODEL=... \
 
 node bench/quality/judge-cli.ts --queries queries.jsonl --runs-dir runs/ --judgments judgments.jsonl --split dev
 node bench/quality/judge-cli.ts --queries queries.jsonl --runs-dir runs/ --judgments judgments.jsonl --judge second --model sonnet --sample 100
-node bench/quality/score-cli.ts --queries queries.jsonl --runs-dir runs/ --judgments judgments.jsonl
+node bench/quality/controls-cli.ts --queries queries.jsonl --runs-dir runs/ --random-docs random.jsonl --judgments judgments.jsonl --out controls.jsonl
+node bench/quality/score-cli.ts --queries queries.jsonl --runs-dir runs/ --judgments judgments.jsonl [--style paraphrase]
 ```
 
 `QMD_EMBED_MODEL` and `QMD_RERANK_MODEL` must name the same files the index was built with. If they don't, the worker's answers are refused as a model mismatch.
@@ -64,6 +68,8 @@ One JSON object per line:
 {"id": "real-000", "kind": "real", "query": "...", "intent": "...", "group": "...", "split": "dev", "excludeSessions": ["<session id>"]}
 {"id": "ki-codex-001", "kind": "known-item", "query": "...", "group": "ki-codex-001", "split": "test", "target": "codex-sessions/<path>"}
 ```
+
+A known-item query may carry `"style"` (`keywords`, `question`, `recall` or `paraphrase`, the last written without the passage's words), which `score-cli --style` filters on.
 
 A mined query may also carry `"positives": ["claude-sessions/<path>", ...]`: the documents its session opened right after the search.
 

@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import type { Judgment, QualityQuery, Qrels, RunRecord } from "./types.ts";
 
 /** JSON Lines: one record per line, appended as each is made so a long run can resume. */
@@ -30,6 +31,17 @@ export function latestRuns(records: readonly RunRecord[]): RunRecord[] {
   const latest = new Map<string, RunRecord>();
   for (const r of records) latest.set(`${r.config}\u0000${r.queryId}`, r);
   return [...latest.values()];
+}
+
+/**
+ * The latest successful run of every configuration in a directory of `<config>.jsonl` files.
+ * The default configuration comes first, so where several surface a document, its passage
+ * is the one a judge reads.
+ */
+export function readRunsDir(dir: string): RunRecord[] {
+  const files = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+  files.sort((a, b) => Number(b === "default.jsonl") - Number(a === "default.jsonl") || a.localeCompare(b));
+  return latestRuns(files.flatMap((f) => readJsonl<RunRecord>(path.join(dir, f)))).filter((r) => !r.error);
 }
 
 /** Judgments from one judge as qrels; a later judgment for the same pair replaces an earlier one. */

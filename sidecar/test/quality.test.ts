@@ -4,7 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { CONFIGS, configNamed, POOL_DEPTH } from "../bench/quality/configs.ts";
 import { pairedBootstrap, pairedDeltas, relevanceGate, seededRandom } from "../bench/quality/gate.ts";
-import { appendJsonl, latestRuns, qrelsFrom, readJsonl, readQueries } from "../bench/quality/io.ts";
+import { appendJsonl, latestRuns, qrelsFrom, readJsonl, readQueries, readRunsDir } from "../bench/quality/io.ts";
+import { controlBatch, pickControls, shuffled, summarizeControls } from "../bench/quality/controls.ts";
 import { batches, buildJudgePrompt, parseGrades, PRIMARY_JUDGE, SECOND_JUDGE, toJudgments } from "../bench/quality/judge.ts";
 import { inParallel, judgeQuery, stratifiedSample, unjudged } from "../bench/quality/judging.ts";
 import { cohenKappa } from "../bench/quality/kappa.ts";
@@ -424,4 +425,85 @@ test("known-item runs gate on MRR@10 and print a table without grades", () => {
   assert.match(gate.reasons.join(), /ΔMRR@10/);
   assert.match(gateTable([{ baseline: "base", candidate: "cand", split: "test", gate }], "mrr"), /mean ΔMRR@10/);
   assert.match(knownTable([{ config: "cand", split: "test", summary: summarizeRun(cand) }]), /\| cand \| test \| 10 \| 0\.500 \| 1\.000 \| 1\.000 \|/);
+});
+
+test("readRunsDir keeps the latest successful run per pair and puts the default configuration first", async () => {
+  const dir = await tempDir();
+  const hit: RunHit = { doc: "c/a.md", title: "a", score: 1, chunk: "", session: null };
+  appendJsonl(path.join(dir, "bm25-only.jsonl"), { config: "bm25-only", queryId: "q1", tookMs: 1, hits: [hit] });
+  appendJsonl(path.join(dir, "default.jsonl"), { config: "default", queryId: "q1", tookMs: 1, hits: [hit] });
+  appendJsonl(path.join(dir, "default.jsonl"), { config: "default", queryId: "q2", tookMs: 1, hits: [], error: "degraded" });
+  appendJsonl(path.join(dir, "vector-only.jsonl"), { config: "vector-only", queryId: "q1", tookMs: 1, hits: [hit] });
+  appendJsonl(path.join(dir, "a-first.jsonl"), { config: "a-first", queryId: "q1", tookMs: 1, hits: [hit] });
+  writeFileSync(path.join(dir, "notes.txt"), "ignored");
+  assert.deepEqual(readRunsDir(dir).map((r) => `${r.config}:${r.queryId}`), ["default:q1", "a-first:q1", "bm25-only:q1", "vector-only:q1"]);
+});
+
+test("shuffled is a seeded permutation that leaves its input alone", () => {
+  const items = [1, 2, 3, 4, 5, 6];
+  const once = shuffled(items, seededRandom(3));
+  assert.deepEqual([...once].sort(), items);
+  assert.deepEqual(shuffled(items, seededRandom(3)), once);
+  assert.deepEqual(items, [1, 2, 3, 4, 5, 6]);
+});
+
+test("pickControls plants unrelated documents and hides each among real results", () => {
+  const entry = (doc: string, queryId = ""): PoolEntry => ({ queryId, doc, title: doc, chunk: doc, seenBy: {} });
+  const queries: QualityQuery[] = [
+    { id: "a", kind: "real", query: "a", group: "g1", excludeSessions: ["deadbeef-0000"] },
+    { id: "b", kind: "known-item", query: "b", group: "g2", target: "c/b-target.md" },
+    { id: "c", kind: "real", query: "c", group: "g1" },
+    { id: "d", kind: "real", query: "d", group: "g4" },
+  ];
+  const pools = new Map<string, PoolEntry[]>([
+    ["a", [entry("c/a1.md", "a"), entry("c/a2.md", "a")]],
+    ["b", [entry("c/b1.md", "b")]],
+    ["c", [entry("c/c1.md", "c")]],
+    ["d", []],
+  ]);
+  // Random documents that collide with a pool, a target or the issuing session are skipped.
+  const randomDocs = [entry("c/a1.md"), entry("c/b-target.md"), entry("c/2026_deadbeef.md"), entry("c/free.md")];
+  const controls = pickControls(queries, pools, randomDocs, 5, seededRandom(11));
+  assert.ok(controls.length > 0);
+  for (const c of controls) {
+    const query = queries.find((q) => q.id === c.queryId)!;
+    assert.notEqual(c.entry.doc, query.target);
+    assert.ok(!pools.get(query.id)!.some((e) => e.doc === c.entry.doc));
+    assert.ok(!c.entry.doc.includes("deadbeef") || query.id !== "a");
+    assert.equal(c.entry.queryId, query.id);
+    if (c.kind === "other-query") assert.ok(c.entry.doc !== "c/c1.md" || query.group !== "g1");
+  }
+  assert.ok(!controls.some((c) => c.queryId === "d"));
+  assert.deepEqual(pickControls(queries, pools, [], 5, seededRandom(1)).filter((c) => c.kind === "random"), []);
+
+  const batch = controlBatch(controls[0]!, pools.get(controls[0]!.queryId)!, 9, seededRandom(2));
+  assert.equal(batch.entries[batch.at], controls[0]!.entry);
+  assert.equal(batch.entries.length, pools.get(controls[0]!.queryId)!.length + 1);
+});
+
+test("summarizeControls reports the share of controls graded relevant", () => {
+  const grades = [
+    { queryId: "a", kind: "random" as const, doc: "x", grade: 0 },
+    { queryId: "b", kind: "random" as const, doc: "y", grade: 2 },
+    { queryId: "c", kind: "other-query" as const, doc: "z", grade: 1 },
+  ];
+  assert.deepEqual(summarizeControls(grades), { controls: 3, falsePositiveRate: 1 / 3, byGrade: [1, 1, 1, 0] });
+  assert.deepEqual(summarizeControls(grades, "random"), { controls: 2, falsePositiveRate: 0.5, byGrade: [1, 0, 1, 0] });
+  assert.equal(summarizeControls([]).falsePositiveRate, null);
+});
+
+test("pickControls never plants a behavioural positive, skips queries with no pool, and stops at count", () => {
+  const entry = (doc: string): PoolEntry => ({ queryId: "", doc, title: doc, chunk: doc, seenBy: {} });
+  const queries: QualityQuery[] = [
+    { id: "p", kind: "real", query: "p", group: "gp", positives: ["c/pos.md"] },
+    { id: "q", kind: "real", query: "q", group: "gq" },
+    { id: "r", kind: "real", query: "r", group: "gr" },
+    { id: "unpooled", kind: "real", query: "u", group: "gu" },
+  ];
+  const pools = new Map<string, PoolEntry[]>([["p", [entry("c/p1.md")]], ["q", [entry("c/q1.md")]], ["r", [entry("c/r1.md")]]]);
+  const onlyPositive = pickControls(queries.slice(0, 1), pools, [entry("c/pos.md")], 5, seededRandom(5));
+  assert.equal(onlyPositive.filter((c) => c.kind === "random").length, 0);
+  const one = pickControls(queries, pools, [entry("c/free.md")], 1, seededRandom(5));
+  assert.equal(one.filter((c) => c.kind === "random").length, 1);
+  assert.ok(one.every((c) => c.queryId !== "unpooled"));
 });
