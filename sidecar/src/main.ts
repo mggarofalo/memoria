@@ -60,6 +60,8 @@ async function main(): Promise<void> {
     onLlmCall: (entry) => log?.info(entry, "llm worker call"),
     onLlmDegraded: (entry) => log?.warn(entry, "llm worker call degraded"),
     onLlmWarning: (message) => (log ? log.warn({}, message) : earlyWarnings.push(message)),
+    vectorIndex: config.vectorIndex,
+    onVectorIndexReady: (info) => log?.info({ rows: info.rows, mebibytes: Math.round(info.bytes / 2 ** 20), ms: Math.round(info.ms) }, "vector index loaded"),
     onVectorRepair: (rows) => earlyWarnings.push(`Removed ${rows} vector rows left with no vector by an interrupted write. Those documents will embed again.`),
   });
   const rg = spawnRipgrep();

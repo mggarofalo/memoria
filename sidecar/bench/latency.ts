@@ -85,6 +85,7 @@ async function measure(ctx: Context, q: LatencyQuery, mode: Mode, concurrency: n
   try {
     const { value, trace } = await searchOnce(ctx, q, mode !== "norerank");
     sample.hits = value.hits.length;
+    sample.files = value.hits.map((h) => h.file);
     sample.stages = stageTimes(trace);
     sample.counters = trace.counters;
     if (value.degradedReasons.length > 0) sample.error = `degraded: ${value.degradedReasons.join(",")}`;
@@ -171,9 +172,11 @@ async function main(): Promise<number> {
     keepWarm: config.keepWarm,
     llm: llmOptionsFrom(config),
     spans: true,
+    vectorIndex: config.vectorIndex,
     onLlmDegraded: (entry) => console.error(JSON.stringify(entry)),
   });
   try {
+    console.error(`vector index answering: ${await backend.vectorIndexReady}`);
     const collections = chooseCollections(values.collections, defaultCollections(await backend.getDefaultCollectionNames(), (await backend.listCollections()).map((c) => c.name)));
     const ctx: Context = { backend, collections, limit: Number(values.limit), tapLog: values["tap-log"], quietLoad: values["quiet-load"] === undefined ? undefined : Number(values["quiet-load"]), base: { run, sha, topology: values.topology }, out };
     console.error(`${queries.length} queries over ${collections?.join(", ") ?? "every collection, unfiltered"}; writing ${out}`);

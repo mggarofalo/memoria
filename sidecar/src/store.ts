@@ -11,6 +11,7 @@ import { DeadLetterBook, documentHolds, moveLegacyLetters } from "./dead-letters
 import { purgeDeleted, removedAny, truncateLog, type PurgeDb } from "./purge.ts";
 import { ScanThreads } from "./scan.ts";
 import { instrumentSearch } from "./spans.ts";
+import { installVectorIndex, type VectorIndex, type VectorIndexMode, type VectorSearchingStore } from "./vector-index.ts";
 import { inBatches, ScanStopped } from "./scan-batches.ts";
 import { withShortBusyTimeout } from "./sqlite-busy.ts";
 import { WriteGate, yieldToMainWrites } from "./write-gate.ts";
@@ -241,6 +242,10 @@ export interface OpenBackendOptions {
   deadLetters?: DeadLetterBook;
   /** Time each search's stages into the trace `traced()` opens (src/spans.ts). For the latency benchmark. */
   spans?: boolean;
+  /** Answer vector searches from an in-memory index (src/vector-index.ts). Off unless asked. */
+  vectorIndex?: VectorIndexMode;
+  /** Told when the vector index has loaded and answers searches. */
+  onVectorIndexReady?: (info: { rows: number; bytes: number; ms: number }) => void;
 }
 
 /** Direct access to the model path, bypassing `llm_cache`. For the parity benchmark. */
@@ -260,6 +265,8 @@ export interface LlmProbe {
 
 export interface OpenedBackend extends QmdBackend {
   readonly llm: LlmProbe;
+  /** Settles when the vector index answers searches (true), or never will (false, also when off). */
+  readonly vectorIndexReady: Promise<boolean>;
 }
 
 /** `dist/llm.js` exports the SDK does not re-export from its entry point. */
@@ -636,6 +643,16 @@ export async function scanIndex(request: ScanRequest, shouldStop: () => boolean)
   }
 }
 
+/** The in-memory vector index, when asked for. Its warnings are an operator's to read. */
+function vectorIndexIfAsked(options: OpenBackendOptions, dbPath: string, storeInternal: unknown): VectorIndex {
+  const mode = options.vectorIndex ?? "off";
+  if (mode === "off") return { ready: Promise.resolve(false), close: async () => {} };
+  return installVectorIndex(storeInternal as VectorSearchingStore, dbPath, mode, {
+    ...(options.onVectorIndexReady ? { onReady: options.onVectorIndexReady } : {}),
+    ...(options.onLlmWarning ? { onWarning: options.onLlmWarning } : {}),
+  });
+}
+
 /** Stage timing for the latency benchmark, on the store and the LLM searches reach (src/spans.ts). */
 function spansIfAsked(options: OpenBackendOptions, storeInternal: unknown, llm: unknown): void {
   if (options.spans) instrumentSearch(storeInternal as never, llm as never);
@@ -684,6 +701,8 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
   const setAside = (): number => tolerated(() => wired?.deadLetters().length ?? 0, 0, options);
   const active = (remote ?? llm) as unknown as LlmSurface;
   const unexpanded = withholdExpansion(store.internal as unknown as ExpandingStore);
+  // Before the spans, so the vector stage they time is the index's.
+  const vectors = vectorIndexIfAsked(options, dbPath, store.internal);
   spansIfAsked(options, store.internal, internal.llm);
   const ignoreStatement = db.prepare(`SELECT ignore_patterns AS patterns FROM store_collections WHERE name = ?`);
 
@@ -788,10 +807,12 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
   close: async () => {
     // A scan still running stops at its next document, or is cut off: see ScanThreads.close.
     await scans.close(SCAN_CLOSE_GRACE_MS);
+    await vectors.close();
     wired?.close();
     // store.close() disposes the SDK's own instance, which is also the fallback.
     await store.close();
   },
+  vectorIndexReady: vectors.ready,
   llm: {
     mode: llmOptions.mode,
     rerankTransport: remote ? remote.transportName : "in-process",
