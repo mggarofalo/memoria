@@ -7,6 +7,7 @@ import { isLoopbackHost, llmOptionsFrom, loadConfig, type SidecarConfig } from "
 import { openJobStore, retryJobStore, queueDbPathFor, type SqliteJobStore } from "./queue-store.ts";
 import { shutDown } from "./shutdown.ts";
 import { openBackend } from "./store.ts";
+import { FTS_THREADS } from "./fts-pool.ts";
 
 /** Past the drain, what the rest of shutdown may take before it gives up: see `shutDown`. */
 const SHUTDOWN_BACKSTOP_MS = 3_000;
@@ -82,6 +83,7 @@ async function main(): Promise<void> {
     vectorIndex: config.vectorIndex,
     // A small index loads before the logger arrives, so the line waits for it.
     onVectorIndexReady: (info) => vectorLoaded.say((l) => l.info({ rows: info.rows, mebibytes: Math.round(info.bytes / 2 ** 20), ms: Math.round(info.ms) }, "vector index loaded")),
+    ftsThreads: FTS_THREADS,
     onVectorRepair: (rows) => earlyWarnings.push(`Removed ${rows} vector rows left with no vector by an interrupted write. Those documents will embed again.`),
   });
   const rg = spawnRipgrep();

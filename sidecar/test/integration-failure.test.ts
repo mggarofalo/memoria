@@ -856,6 +856,22 @@ test("every role hung: the search answers lexically within its one deadline, wel
   }
 });
 
+test("an unexpanded search embeds its query once, alongside keyword search, and expands nothing", { skip }, async () => {
+  const o = await opened();
+  try {
+    await o.backend.embed({ force: false });
+    const expansions = o.mock.count("/v1/complete");
+    const embeds = o.mock.count("/v1/embed");
+    const out = await o.backend.searchDetailed({ query: "AuthenticationHandler", expand: false, limit: 5, minScore: 0, rerank: false });
+    assert.deepEqual(out.degradedReasons, []);
+    assert.ok(out.hits.length > 0);
+    assert.equal(o.mock.count("/v1/complete"), expansions);
+    assert.equal(o.mock.count("/v1/embed"), embeds + 1);
+  } finally {
+    await o.done();
+  }
+});
+
 test("a failed rerank on the real SDK does not expand or embed a second time", { skip }, async () => {
   const o = await opened();
   try {
