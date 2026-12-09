@@ -10,6 +10,7 @@ import type { Capability, PoolWorkerConfig, WorkerAvailability } from "./llm/typ
 import { resolveSecret } from "./secret-file.ts";
 import type { LlmOptions } from "./store.ts";
 import type { VectorIndexMode } from "./vector-index.ts";
+import type { RerankInputMode } from "./rerank-input.ts";
 
 export interface SidecarConfig {
   /** Interface to bind. Loopback by default; set a LAN address to serve Memoria.Api. */
@@ -47,6 +48,8 @@ export interface SidecarConfig {
    * main thread; `exact`, each collection's true nearest files; `off`, QMD's sqlite-vec scan.
    */
   vectorIndex: VectorIndexMode;
+  /** What the reranker scores (src/rerank-input.ts): `shaped`, or `qmd` for QMD's own input. */
+  rerankInput: RerankInputMode;
   grepConcurrency: number;
   /** Greps that may wait for a turn. Past that, or `grepMaxWaitMs`, a 503. */
   grepQueue: number;
@@ -376,6 +379,13 @@ function readVectorIndexMode(raw: string | undefined): VectorIndexMode {
   throw new Error(`MEMORIA_QMD_VECTOR_INDEX must be off, stock or exact, got "${raw}"`);
 }
 
+/** Unset and blank mean the same. */
+function readRerankInputMode(raw: string | undefined): RerankInputMode {
+  const mode = trimmed(raw)?.toLowerCase() ?? "shaped";
+  if (mode === "shaped" || mode === "qmd") return mode;
+  throw new Error(`MEMORIA_QMD_RERANK_INPUT must be shaped or qmd, got "${raw}"`);
+}
+
 function trimmed(value: string | undefined): string | undefined {
   return value?.trim() || undefined;
 }
@@ -466,6 +476,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SidecarConfig 
     grepMaxFileBytes: readInt(env.MEMORIA_QMD_GREP_MAX_FILE_BYTES, 32 * 1_048_576, "MEMORIA_QMD_GREP_MAX_FILE_BYTES", 1024, 256 * 1_048_576),
     keepWarm: readBool(env.MEMORIA_QMD_KEEP_WARM, true),
     vectorIndex: readVectorIndexMode(env.MEMORIA_QMD_VECTOR_INDEX),
+    rerankInput: readRerankInputMode(env.MEMORIA_QMD_RERANK_INPUT),
     warmup: readBool(env.MEMORIA_QMD_WARMUP, true),
     logLevel: trimmed(env.MEMORIA_QMD_LOG_LEVEL) ?? "info",
     searchMaxLimit: readInt(env.MEMORIA_QMD_SEARCH_MAX_LIMIT, 100, "MEMORIA_QMD_SEARCH_MAX_LIMIT", 1, 1000),

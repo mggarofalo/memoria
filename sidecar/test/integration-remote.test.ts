@@ -26,13 +26,14 @@ const skip = process.env.MEMORIA_QMD_INTEGRATION === "1" ? false : "set MEMORIA_
 const ALPHA = "# Alpha\n\n## User\n\nHow should the AuthenticationHandler validate API keys?\n\n## Assistant\n\nCompare the bearer token in constant time.\n";
 const BETA = "# Beta\n\n## User\n\nDesign the AuthenticationHandler for Memoria.Api.\n\n## Assistant\n\nUse a scoped API key per collection.\n";
 
-async function fixtureIndex(): Promise<{ dbPath: string; corpus: string }> {
+async function fixtureIndex(extra: Record<string, string> = {}): Promise<{ dbPath: string; corpus: string }> {
   const root = await tempDir("memoria-remote-it-");
   const corpus = path.join(root, "sessions");
   await mkdir(corpus, { recursive: true });
   const dbPath = path.join(root, "index.sqlite");
   await writeFile(path.join(corpus, "alpha.md"), ALPHA, "utf8");
   await writeFile(path.join(corpus, "beta.md"), BETA, "utf8");
+  for (const [name, text] of Object.entries(extra)) await writeFile(path.join(corpus, name), text, "utf8");
   const qmd = await import("@tobilu/qmd");
   const builder = await qmd.createStore({ dbPath, config: { collections: { sessions: { path: corpus, pattern: "**/*.md" } } } });
   await builder.update();
@@ -76,8 +77,8 @@ interface Remote {
   done(): Promise<void>;
 }
 
-async function openRemote(spans = false): Promise<Remote> {
-  const { dbPath } = await fixtureIndex();
+async function openRemote(spans = false, rerankInput?: "shaped" | "qmd", extra: Record<string, string> = {}): Promise<Remote> {
+  const { dbPath } = await fixtureIndex(extra);
   const worker = await new MockWorker(8).start();
   const calls: LlmCallLog[] = [];
   const logs: string[] = [];
@@ -91,6 +92,7 @@ async function openRemote(spans = false): Promise<Remote> {
     },
     onLlmDegraded: (e) => logs.push(JSON.stringify(e)),
     spans,
+    ...(rerankInput ? { rerankInput } : {}),
   });
   return {
     backend,
@@ -639,4 +641,30 @@ test("the token reaches no API response or log line, whatever the worker sends b
 test("config selects local by default and validates remote settings only in remote mode", { skip: false }, () => {
   assert.deepEqual(loadConfig({}).llm, { mode: "local" });
   assert.deepEqual(loadConfig({ MEMORIA_QMD_WORKER_URL: "not a url", MEMORIA_QMD_WORKER_TOKEN: "x" }).llm, { mode: "local" });
+});
+
+test("shaped rerank input sends the reranker cleaned passages, and QMD's own input sends them as they are", { skip }, async () => {
+  const id = "82760cd2-0735-4175-b73d-92e4b01f51cc";
+  const extra = Object.fromEntries(Array.from({ length: 18 }, (_, i) => [`gamma-${i}.md`, `# Gamma ${i}\n\n## User\n\nThe AuthenticationHandler failed in session ${id}, run ${i}.\n`]));
+  for (const mode of ["shaped", "qmd"] as const) {
+    const r = await openRemote(false, mode, extra);
+    try {
+      await r.backend.embed({ force: false });
+      r.worker.requests.length = 0;
+      const out = await r.backend.searchDetailed({ query: "AuthenticationHandler", expand: false, limit: 20, minScore: 0, rerank: true });
+      assert.deepEqual(out.degradedReasons, []);
+      assert.equal(out.hits.length, 20);
+      const sent = r.worker.requests.filter((q) => q.path === "/v1/rerank").flatMap((q) => q.body.documents as string[]);
+      // Every candidate here is a vector hit too, so all 20 are scored either way.
+      assert.equal(sent.length, 20, mode);
+      const withId = sent.filter((t) => t.includes("Gamma"));
+      assert.equal(withId.length, 18);
+      if (mode === "shaped") assert.ok(withId.every((t) => t.includes("session <id>,") && !t.includes(id)));
+      else assert.ok(withId.every((t) => t.includes(id)));
+      // The hit still carries the document's own text.
+      assert.ok(out.hits.filter((h) => h.title.startsWith("Gamma")).every((h) => h.bestChunk.includes(id)));
+    } finally {
+      await r.done();
+    }
+  }
 });

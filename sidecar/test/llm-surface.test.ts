@@ -210,3 +210,22 @@ test("the full-size test text is at least as long as the SDK's longest chunk", a
   assert.ok(FULL_CHUNK_TEXT.trim().split(" ").length > sdk.CHUNK_SIZE_TOKENS, "in words, each about a token");
   assert.ok(FULL_CHUNK_TEXT.length > sdk.CHUNK_SIZE_CHARS, "and in characters");
 });
+
+test("the reranker gets the fused candidates in order, one call per search, as src/rerank-input.ts assumes", async () => {
+  const store = await read("store.js");
+  for (const name of ["hybridQuery", "structuredSearch"]) {
+    const body = new RegExp(`export async function ${name}\\([\\s\\S]*?\\n\\}\\n`).exec(store)![0];
+    // One rerank call, on chunks pushed in candidate (fused) order, through the store's own property.
+    assert.equal(body.match(/store\.rerank\(/g)?.length, 1, `${name} reranks once`);
+    assert.match(body, /for \(const cand of candidates\) \{\s+const chunkInfo = docChunkMap\.get\(cand\.file\);\s+if \(chunkInfo\) \{\s+chunksToRerank\.push\(\{ file: cand\.file, text: chunkInfo\.chunks\[chunkInfo\.bestIdx\]\.text \}\);/);
+    assert.match(body, /await store\.rerank\(\w+, chunksToRerank, undefined, intent\)/);
+    // A score of 0 sorts after every scored one, in fused order, and minScore filters on it.
+    assert.match(body, /b\.score - a\.score \|\| \(rrfRankMap\.get\(a\.file\) \?\? candidateLimit\) - \(rrfRankMap\.get\(b\.file\) \?\? candidateLimit\)/);
+    assert.match(body, /\.filter\(r => r\.score >= minScore\)/);
+  }
+  // Vector hits name their file as `filepath`, as the keyword hits and candidates do.
+  const searchVec = /export async function searchVec\([\s\S]*?\n\}\n/.exec(store)![0];
+  assert.match(searchVec, /filepath: row\.filepath,/);
+  assert.match(store, /searchVec: \(query, model, limit, collectionName, session, precomputedEmbedding\) => searchVec\(/);
+  assert.match(store, /rerank: \(query, documents, model, intent\) => \{/);
+});

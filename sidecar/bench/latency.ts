@@ -175,6 +175,7 @@ async function main(): Promise<number> {
     llm: llmOptionsFrom(config),
     spans: true,
     vectorIndex: config.vectorIndex,
+    rerankInput: config.rerankInput,
     ftsThreads: Number(values["fts-threads"]),
     onLlmDegraded: (entry) => console.error(JSON.stringify(entry)),
   });

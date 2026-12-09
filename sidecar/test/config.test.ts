@@ -150,6 +150,10 @@ test("the vector index mode defaults to stock and accepts only its three values"
   assert.equal(loadConfig({ MEMORIA_QMD_VECTOR_INDEX: "Exact" }).vectorIndex, "exact");
   assert.equal(loadConfig({ MEMORIA_QMD_VECTOR_INDEX: "off" }).vectorIndex, "off");
   assert.throws(() => loadConfig({ MEMORIA_QMD_VECTOR_INDEX: "fast" }), /off, stock or exact/);
+  assert.equal(loadConfig({}).rerankInput, "shaped");
+  assert.equal(loadConfig({ MEMORIA_QMD_RERANK_INPUT: " " }).rerankInput, "shaped");
+  assert.equal(loadConfig({ MEMORIA_QMD_RERANK_INPUT: "QMD" }).rerankInput, "qmd");
+  assert.throws(() => loadConfig({ MEMORIA_QMD_RERANK_INPUT: "short" }), /shaped or qmd/);
 });
 
 // --- the config file ------------------------------------------------------------

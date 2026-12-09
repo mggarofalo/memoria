@@ -16,6 +16,7 @@ import { installVectorIndex, type VectorIndex, type VectorIndexMode, type Vector
 import { inBatches, ScanStopped } from "./scan-batches.ts";
 import { withShortBusyTimeout } from "./sqlite-busy.ts";
 import { WriteGate, yieldToMainWrites } from "./write-gate.ts";
+import { installRerankInput, type RerankInput, type RerankInputMode, type RerankingStore } from "./rerank-input.ts";
 import type { DeadLetter, DegradedReason, EmbeddingResult, LlmCallSink, LlmHealth, LlmSurface, PoolLoad, PoolWorkerConfig, Queryable, RerankDocument, RerankResult, WorkerView } from "./llm/types.ts";
 import type { SdkDb, SdkHandles, WiredRemote } from "./llm/wire.ts";
 
@@ -249,6 +250,8 @@ export interface OpenBackendOptions {
   onVectorIndexReady?: (info: { rows: number; bytes: number; ms: number }) => void;
   /** Answer keyword searches on this many threads of their own (src/fts-pool.ts). None unless asked. */
   ftsThreads?: number;
+  /** What the reranker scores: `shaped` (src/rerank-input.ts) or `qmd`, QMD's own input. `qmd` unless asked. */
+  rerankInput?: RerankInputMode;
 }
 
 /** Direct access to the model path, bypassing `llm_cache`. For the parity benchmark. */
@@ -666,6 +669,11 @@ function vectorIndexIfAsked(options: OpenBackendOptions, dbPath: string, storeIn
 }
 
 /** Keyword search on threads of its own, when asked for. */
+function rerankInputIfAsked(options: OpenBackendOptions, storeInternal: unknown): RerankInput {
+  if (options.rerankInput !== "shaped") return { run: (_all, search) => search() };
+  return installRerankInput(storeInternal as RerankingStore);
+}
+
 function ftsPoolIfAsked(options: OpenBackendOptions, dbPath: string, storeInternal: unknown): FtsPool {
   if (!options.ftsThreads) return { ready: Promise.resolve(false), close: async () => {} };
   return installFtsPool(storeInternal as FtsSearchingStore, dbPath, options.ftsThreads, options.onLlmWarning);
@@ -723,6 +731,8 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
   const vectors = vectorIndexIfAsked(options, dbPath, store.internal);
   const keyword = ftsPoolIfAsked(options, dbPath, store.internal);
   spansIfAsked(options, store.internal, internal.llm);
+  // After the spans, so the rerank they time is the shaped one.
+  const rerankInput = rerankInputIfAsked(options, store.internal);
   const ignoreStatement = db.prepare(`SELECT ignore_patterns AS patterns FROM store_collections WHERE name = ?`);
 
   const runSearch = async (o: BackendSearchOptions): Promise<SearchHit[]> => {
@@ -736,7 +746,8 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
       minScore: o.minScore,
       rerank: o.rerank,
     });
-    const results = o.expand === false && o.query !== undefined ? await unexpanded.run(true, search) : await search();
+    const scoped = () => rerankInput.run(o.candidateLimit !== undefined, search);
+    const results = o.expand === false && o.query !== undefined ? await unexpanded.run(true, scoped) : await scoped();
     return results.map((r) => ({
       file: r.file,
       displayPath: r.displayPath,

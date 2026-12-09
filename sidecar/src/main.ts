@@ -62,6 +62,7 @@ async function main(): Promise<void> {
     onLlmDegraded: (entry) => log?.warn(entry, "llm worker call degraded"),
     onLlmWarning: (message) => (log ? log.warn({}, message) : earlyWarnings.push(message)),
     vectorIndex: config.vectorIndex,
+    rerankInput: config.rerankInput,
     ftsThreads: FTS_THREADS,
     onVectorIndexReady: (info) => log?.info({ rows: info.rows, mebibytes: Math.round(info.bytes / 2 ** 20), ms: Math.round(info.ms) }, "vector index loaded"),
     onVectorRepair: (rows) => earlyWarnings.push(`Removed ${rows} vector rows left with no vector by an interrupted write. Those documents will embed again.`),
