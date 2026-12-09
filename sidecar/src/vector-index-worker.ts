@@ -15,6 +15,10 @@ import { parentPort, workerData } from "node:worker_threads";
 import { performance } from "node:perf_hooks";
 import { VectorTable, type TableDb } from "./vector-table.ts";
 import { VectorSearch, type ContextOf, type VectorSearchMode } from "./vector-search.ts";
+import { splitScan, type SplitScan } from "./vector-scan.ts";
+
+/** Threads besides this one that each scan a share of the rows (src/vector-scan.ts). */
+const SCAN_HELPERS = 3;
 
 export interface VectorWorkerData {
   dbPath: string;
@@ -39,6 +43,7 @@ class VectorIndexThread {
   private table: VectorTable | undefined;
   private search: VectorSearch | undefined;
   private generation: Generation = { data: -1, schema: -1 };
+  private scan: SplitScan | undefined;
 
   private readonly db: TableDb;
   private readonly contextOf: ContextOf;
@@ -72,12 +77,17 @@ class VectorIndexThread {
     const started = performance.now();
     this.table = undefined;
     this.search = undefined;
+    void this.scan?.close();
+    this.scan = undefined;
     this.generation = generation;
     if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vectors_vec'").get()) return;
     const { n, last } = this.db.prepare("SELECT count(*) AS n, coalesce(max(rowid), 0) AS last FROM vectors_vec_rowids").get() as { n: number; last: number };
     let table: VectorTable | undefined;
     for (const row of this.db.prepare("SELECT hash_seq, embedding FROM vectors_vec").iterate() as IterableIterator<{ hash_seq: string; embedding: Uint8Array }>) {
-      table ??= new VectorTable(row.embedding.byteLength / 4, n);
+      table ??= new VectorTable(row.embedding.byteLength / 4, n, (memory, maxPages) => {
+        this.scan = splitScan(memory, maxPages, SCAN_HELPERS);
+        return this.scan.dots;
+      });
       table.append(row.hash_seq, row.embedding);
     }
     if (!table) return;

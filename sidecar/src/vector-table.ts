@@ -47,7 +47,8 @@ export class VectorTable {
   /** The highest `vectors_vec_rowids` rowid loaded: anything above it is new. */
   lastRowid = 0;
 
-  constructor(dim: number, expectedRows: number) {
+  /** `kernel` makes the scan over the table's memory: one thread's by default, or a split one (src/vector-scan.ts). */
+  constructor(dim: number, expectedRows: number, kernel: (memory: WebAssembly.Memory, maxPages: number) => Dots = instantiateKernel) {
     if (dim <= 0 || dim % 16 !== 0) throw new Error(`vector dimension ${dim} is not a positive multiple of 16`);
     this.dim = dim;
     this.rowBytes = dim * 4;
@@ -57,7 +58,7 @@ export class VectorTable {
     this.capacity = Math.min(this.maxRows, Math.max(Math.ceil(expectedRows * HEADROOM), expectedRows + MIN_SPARE_ROWS));
     this.memory = new WebAssembly.Memory({ initial: this.pagesFor(this.capacity), maximum: MAX_PAGES, shared: true });
     this.f32 = new Float32Array(this.memory.buffer);
-    this.dots = instantiateKernel(this.memory, MAX_PAGES);
+    this.dots = kernel(this.memory, MAX_PAGES);
     this.dead = new Uint8Array(this.capacity);
   }
 
