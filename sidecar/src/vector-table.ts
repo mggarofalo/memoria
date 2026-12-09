@@ -191,6 +191,18 @@ export class VectorTable {
     });
     return out.sort((a, b) => a.seq - b.seq);
   }
+
+  /** Each live chunk of the content `hash`, as a unit vector, by sequence number. */
+  unitRows(hash: string): { seq: number; vector: Float64Array }[] {
+    const out = (this.byHash.get(hash) ?? []).map((r) => {
+      const at = (this.rowsAt + r * this.rowBytes) / 4;
+      const inv = this.invNorm[r]!;
+      const vector = new Float64Array(this.dim);
+      for (let i = 0; i < this.dim; i++) vector[i] = this.f32[at + i]! * inv;
+      return { seq: seqOf(this.ids[r]!), vector };
+    });
+    return out.sort((a, b) => a.seq - b.seq);
+  }
 }
 
 function align16(n: number): number {

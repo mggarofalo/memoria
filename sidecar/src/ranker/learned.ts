@@ -4,7 +4,8 @@
  * each one's passage. Inside a learned scope that call is answered from what the search has
  * already computed: the keyword and vector lists it fetched (recorded here as they come
  * back), the query's embedding, and the similarity of that embedding to each candidate's
- * stored chunk vectors, which the vector index answers in a millisecond or two.
+ * stored chunk vectors, with the feedback similarities built from them
+ * (src/ranker/feedback.ts), which the vector index answers in a millisecond or two.
  *
  * With a shortlist of K, the model call is still made, but on the learned ranker's top K
  * only, and those K come first in the model's order; the rest follow in the learned order.
@@ -16,7 +17,7 @@
  * searches running together each keep their own lists.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { ChunkSim } from "../vector-search.ts";
+import type { CandidateSims } from "../vector-search.ts";
 import { featureRows, type RankCandidate } from "./features.ts";
 import { bundledModel, scoreRows, type RankerModel } from "./model.ts";
 
@@ -49,7 +50,7 @@ export interface RankingStore {
 }
 
 export interface ChunkSource {
-  chunkSims(embedding: number[], hashes: string[]): Promise<ChunkSim[][] | undefined>;
+  candidateSims(embedding: number[], hashes: string[]): Promise<CandidateSims[] | undefined>;
 }
 
 export interface LearnedRankerOptions {
@@ -109,7 +110,7 @@ async function candidatesOf(capture: Capture, query: string, documents: readonly
   for (const list of capture.lists) for (const hit of list.hits) if (!hits.has(hit.filepath)) hits.set(hit.filepath, hit);
   const found = documents.map((d) => hits.get(d.file));
   if (found.some((h) => h === undefined)) return "a candidate came from no recorded list";
-  const sims = await chunks.chunkSims(capture.embedding, found.map((h) => h!.hash));
+  const sims = await chunks.candidateSims(capture.embedding, found.map((h) => h!.hash));
   if (!sims) return "the vector index is not ready";
   const fused = fusion(capture.lists, query);
   const fts = placesIn(capture.lists, "fts", query);
@@ -130,7 +131,8 @@ async function candidatesOf(capture: Capture, query: string, documents: readonly
       topBonus: fused.get(d.file)?.bonus ?? 0,
       ...(f ? { fts: f } : {}),
       ...(v ? { vec: v } : {}),
-      chunks: sims[i]!,
+      chunks: sims[i]!.chunks,
+      feedback: sims[i]!.feedback,
     };
   });
 }

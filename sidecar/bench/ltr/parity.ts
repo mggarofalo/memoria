@@ -6,6 +6,7 @@
  */
 import { parseArgs } from "node:util";
 import { featureRows, type RankCandidate } from "../../src/ranker/features.ts";
+import type { Feedback } from "../../src/ranker/feedback.ts";
 import { bundledModel, scoreRows } from "../../src/ranker/model.ts";
 import { readJsonl } from "./io.ts";
 
@@ -14,6 +15,7 @@ interface Recorded {
   doc: string; title: string; rrfRank: number; body: string; bestChunk: string; bestChunkPos: number;
   explain?: { rrf?: { totalScore: number; topRankBonus: number; contributions: Contribution[] } };
   chunks: { pos: number; sim: number }[];
+  feedback: Feedback;
 }
 
 function fromRecorded(c: Recorded): RankCandidate {
@@ -26,6 +28,7 @@ function fromRecorded(c: Recorded): RankCandidate {
     ...(fts ? { fts: { rank: fts.rank, score: fts.backendScore } } : {}),
     ...(vec ? { vec: { rank: vec.rank, score: vec.backendScore } } : {}),
     chunks: c.chunks,
+    feedback: c.feedback,
   };
 }
 

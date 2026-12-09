@@ -2,13 +2,16 @@
  * The learned ranker's features: numbers about one search's candidates that the search has
  * already paid for. Its lexical rank and score, its vector rank and score, where reciprocal
  * rank fusion put it, how close the query's vector is to each of the document's stored chunk
- * vectors, and how many of the query's words the document, its title, its path and the
- * passage QMD picked for it contain.
+ * vectors (and to that vector moved toward the best candidates), and how many of the query's
+ * words the document, its title, its path and the passage QMD picked for it contain. Some
+ * describe the query against all its candidates, such as how many words the best one holds.
  *
  * The model in `model.json` was trained on exactly these columns, in this order. Changing
- * any of them means retraining it, so the order is pinned by test/ranker-features.test.ts
+ * any of them means retraining it, so the order is pinned by test/ranker.test.ts
  * against vectors the training code computed.
  */
+
+import type { Feedback } from "./feedback.ts";
 
 export interface ChunkSim {
   /** Character offset of the stored chunk in the body. */
@@ -35,6 +38,8 @@ export interface RankCandidate {
   vec?: { rank: number; score: number };
   /** Every stored chunk of the document, in order. */
   chunks: readonly ChunkSim[];
+  /** Similarities to the query moved toward the search's best candidates (src/ranker/feedback.ts). */
+  feedback: Feedback;
 }
 
 export const FEATURES = [
@@ -51,6 +56,11 @@ export const FEATURES = [
   "q_terms", "n_cands",
   "idf_cov_body", "idf_cov_chunk", "idf_cov_title", "idf_cov_maxsim_chunk", "best_chunk_cov", "best_combo",
   "sim_z", "sim_maxchunk_cov", "kw_count_chunk",
+  "sim_std", "sim_lse", "sim_near_n", "sim_max_minus_mean",
+  "sim_max_pct", "sim_top3_pct", "sim_lse_pct", "vec_rank_pct", "fts_rank_pct",
+  "q_best_idf_cov", "q_mean_idf_cov", "q_best_sim", "q_sim_gap", "q_n_fts", "q_is_question", "q_len_words",
+  "idf_cov_minus_best", "sim_max_minus_10th",
+  "prf3", "prf3_pct", "prf3_rel", "prf3n", "prf3n_pct", "prfs5", "prfs5_pct", "prfs5_rel", "cent", "cent_pct",
 ] as const;
 
 export type Feature = (typeof FEATURES)[number];
@@ -59,6 +69,7 @@ export type Feature = (typeof FEATURES)[number];
 const ABSENT_RANK = 30;
 const STOP = new Set("the a an and or of to in on for with is are was were be by at it this that from as how what when where why which who does did do can".split(" "));
 const DATE = /(\d{4})-(\d{2})-(\d{2})/;
+const QUESTION_WORDS = new Set("what how why where when which who did does do can is was".split(" "));
 
 /** Distinct lowercase words of more than two letters or digits, stop words left out, in order. */
 export function terms(text: string): string[] {
@@ -163,6 +174,9 @@ function idfCoverage(queryTerms: readonly string[], bodies: readonly Body[]): Id
 
 const within = (text: string) => (t: string) => text.includes(t);
 
+/** How sharply `sim_lse`, a soft maximum of the chunk similarities, favours the best chunk. */
+const SOFT_MAX_SHARPNESS = 20;
+
 function similarityFeatures(c: RankCandidate) {
   const sims = c.chunks.map((x) => x.sim);
   const sorted = sims.length > 0 ? [...sims].sort((a, b) => b - a) : [0];
@@ -170,9 +184,15 @@ function similarityFeatures(c: RankCandidate) {
   c.chunks.forEach((x, i) => {
     if (x.pos <= c.bestChunkPos + 1) kw = i;
   });
+  const max = sims.length > 0 ? sorted[0]! : 0;
+  const m = sims.length > 0 ? mean(sims) : 0;
   return {
     sims,
     top: argmax(sims),
+    sim_std: sims.length > 0 ? Math.sqrt(mean(sims.map((x) => (x - m) ** 2))) : 0,
+    sim_lse: sims.length > 0 ? max + Math.log(sims.reduce((a, x) => a + Math.exp(SOFT_MAX_SHARPNESS * (x - max)), 0)) / SOFT_MAX_SHARPNESS : 0,
+    sim_near_n: sims.filter((x) => x >= max - 0.05).length,
+    sim_max_minus_mean: max - m,
     sim_max: sorted[0]!,
     sim_2nd: sorted[1] ?? sorted[0]!,
     sim_top3: mean(sorted.slice(0, 3)),
@@ -259,7 +279,13 @@ function lexicalFeatures(c: RankCandidate, body: Body, q: QueryWords) {
 }
 
 /** Filled in by `withinQuery`, which needs every candidate's row first. */
-const RELATIVE = { rrf_rel: 0, fts_rel: 0, vec_rel: 0, sim_max_rel: 0, sim_max_rank: 0, sim_top3_rel: 0, sim_kw_rel: 0, n_close: 0, age_rel: 0, age_rank: 0, sim_z: 0 };
+const RELATIVE = {
+  rrf_rel: 0, fts_rel: 0, vec_rel: 0, sim_max_rel: 0, sim_max_rank: 0, sim_top3_rel: 0, sim_kw_rel: 0, n_close: 0, age_rel: 0, age_rank: 0, sim_z: 0,
+  sim_max_pct: 0, sim_top3_pct: 0, sim_lse_pct: 0, vec_rank_pct: 0, fts_rank_pct: 0,
+  q_best_idf_cov: 0, q_mean_idf_cov: 0, q_best_sim: 0, q_sim_gap: 0, q_n_fts: 0, q_is_question: 0, q_len_words: 0,
+  idf_cov_minus_best: 0, sim_max_minus_10th: 0,
+  prf3_pct: 0, prf3_rel: 0, prf3n_pct: 0, prfs5_pct: 0, prfs5_rel: 0, cent_pct: 0,
+};
 
 function candidateRow(c: RankCandidate, body: Body, q: QueryWords, n: number): Row {
   const s = similarityFeatures(c);
@@ -272,12 +298,20 @@ function candidateRow(c: RankCandidate, body: Body, q: QueryWords, n: number): R
     sim_mean: s.sim_mean,
     sim_first: s.sim_first,
     sim_kw: s.sim_kw,
+    sim_std: s.sim_std,
+    sim_lse: s.sim_lse,
+    sim_near_n: s.sim_near_n,
+    sim_max_minus_mean: s.sim_max_minus_mean,
     sim_argmax_frac: s.sims.length > 0 ? s.top / Math.max(1, s.sims.length - 1) : 0,
     log_chunks: Math.log1p(s.sims.length),
     log_len: Math.log1p(c.body.length),
     ...lexicalFeatures(c, body, q),
     ...collectionFeatures(c.displayPath),
     ...pieceFeatures(c, body, s, q.icov),
+    prf3: c.feedback.prf3,
+    prf3n: c.feedback.prf3n,
+    prfs5: c.feedback.prfs5,
+    cent: c.feedback.cent,
     q_terms: q.terms.length,
     n_cands: n,
     day: dayOf(c.displayPath),
@@ -296,6 +330,62 @@ function places(rows: readonly Row[], key: (r: Row) => number): number[] {
   const out = new Array<number>(rows.length);
   order.forEach((i, place) => (out[i] = place + 1));
   return out;
+}
+
+/** Each value's place among the others, 0 (lowest) to 1 (highest); ties by position. */
+function shares(values: readonly number[]): number[] {
+  const order = values.map((_, i) => i).sort((a, b) => values[a]! - values[b]! || a - b);
+  const out = new Array<number>(values.length);
+  const span = Math.max(1, values.length - 1);
+  order.forEach((i, place) => (out[i] = place / span));
+  return out;
+}
+
+/** Whether the query reads as a question: a question mark at the end, or a question word first. */
+function isQuestion(query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return query.trim().endsWith("?") || (words.length > 0 && QUESTION_WORDS.has(words[0]!));
+}
+
+/** How the query stands against all its candidates: how lexical it looks, how close the best one is. */
+function queryLevel(rows: Row[], query: string): void {
+  const sims = rows.map((r) => r.sim_max);
+  const desc = [...sims].sort((a, b) => b - a);
+  const icov = rows.map((r) => r.idf_cov_body);
+  const bestCov = Math.max(...icov);
+  const tenth = desc[Math.min(9, desc.length - 1)]!;
+  const level = {
+    q_best_idf_cov: bestCov,
+    q_mean_idf_cov: mean(icov),
+    q_best_sim: desc[0]!,
+    q_sim_gap: desc.length > 1 ? desc[0]! - desc[1]! : 0,
+    q_n_fts: rows.reduce((a, r) => a + r.has_fts, 0),
+    q_is_question: isQuestion(query) ? 1 : 0,
+    q_len_words: query.toLowerCase().split(/\s+/).filter(Boolean).length,
+  };
+  const pct = {
+    sim_max_pct: shares(sims),
+    sim_top3_pct: shares(rows.map((r) => r.sim_top3)),
+    sim_lse_pct: shares(rows.map((r) => r.sim_lse)),
+    vec_rank_pct: shares(rows.map((r) => -r.vec_rank)),
+    fts_rank_pct: shares(rows.map((r) => -r.fts_rank)),
+  };
+  rows.forEach((r, i) => {
+    Object.assign(r, level);
+    r.sim_max_pct = pct.sim_max_pct[i]!;
+    r.sim_top3_pct = pct.sim_top3_pct[i]!;
+    r.sim_lse_pct = pct.sim_lse_pct[i]!;
+    r.vec_rank_pct = pct.vec_rank_pct[i]!;
+    r.fts_rank_pct = pct.fts_rank_pct[i]!;
+    r.idf_cov_minus_best = r.idf_cov_body - bestCov;
+    r.sim_max_minus_10th = r.sim_max - tenth;
+  });
+  relativeTo(rows, "prf3", "prf3_rel");
+  relativeTo(rows, "prfs5", "prfs5_rel");
+  for (const key of ["prf3", "prf3n", "prfs5", "cent"] as const) {
+    const placed = shares(rows.map((r) => r[key]));
+    rows.forEach((r, i) => (r[`${key}_pct`] = placed[i]!));
+  }
 }
 
 function withinQuery(rows: Row[]): void {
@@ -330,5 +420,6 @@ export function featureRows(query: string, intent: string | undefined, candidate
   const words: QueryWords = { text: query, terms: queryTerms, intent: terms(intent ?? ""), icov: idfCoverage(queryTerms, bodies) };
   const rows = candidates.map((c, i) => candidateRow(c, bodies[i]!, words, candidates.length));
   withinQuery(rows);
+  queryLevel(rows, query);
   return rows.map((r) => FEATURES.map((f) => r[f]));
 }

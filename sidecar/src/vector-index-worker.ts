@@ -28,7 +28,7 @@ export interface VectorWorkerData {
 
 export type VectorWorkerRequest =
   | { id: number; embedding: number[]; limit: number; collections: string[] | undefined }
-  /** The chunk similarities of these content hashes (src/vector-search.ts `chunkSims`). */
+  /** What the learned ranker reads from these content hashes' vectors (src/vector-search.ts `candidateSims`). */
   | { id: number; embedding: number[]; hashes: string[] };
 
 export type VectorWorkerMessage =
@@ -156,7 +156,7 @@ class VectorIndexThread {
     const hits = this.snapshot(() => {
       this.refresh();
       if (!this.search) return [];
-      if ("hashes" in request) return this.search.chunkSims(request.embedding, request.hashes);
+      if ("hashes" in request) return this.search.candidateSims(request.embedding, request.hashes);
       return this.search.search(request.embedding, request.limit, request.collections, this.mode);
     });
     this.post({ type: "result", id: request.id, hits, ms: performance.now() - started });

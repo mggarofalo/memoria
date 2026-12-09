@@ -13,7 +13,7 @@
  * caller brings no embedding, or if the thread fails, QMD's own `searchVec` answers.
  */
 import { Worker } from "node:worker_threads";
-import type { ChunkSim, VectorSearchMode } from "./vector-search.ts";
+import type { CandidateSims, VectorSearchMode } from "./vector-search.ts";
 import type { VectorWorkerData, VectorWorkerMessage, VectorWorkerRequest } from "./vector-index-worker.ts";
 
 export type VectorIndexMode = "off" | VectorSearchMode;
@@ -37,9 +37,9 @@ export interface VectorIndex {
   readonly ready: Promise<boolean>;
   /**
    * For each content hash, its stored chunks' offsets and cosine similarity to `embedding`, in
-   * order; undefined while the index cannot answer.
+   * order, and its feedback similarities; undefined while the index cannot answer.
    */
-  chunkSims(embedding: number[], hashes: string[]): Promise<ChunkSim[][] | undefined>;
+  candidateSims(embedding: number[], hashes: string[]): Promise<CandidateSims[] | undefined>;
   close(): Promise<void>;
 }
 
@@ -106,10 +106,10 @@ export function installVectorIndex(store: VectorSearchingStore, dbPath: string, 
 
   return {
     ready,
-    chunkSims: async (embedding, hashes) => {
+    candidateSims: async (embedding, hashes) => {
       if (!usable) return undefined;
       try {
-        return (await ask({ embedding, hashes })) as ChunkSim[][];
+        return (await ask({ embedding, hashes })) as unknown as CandidateSims[];
       } catch {
         return undefined;
       }

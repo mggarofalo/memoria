@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { FEATURES, featureRows, terms, type RankCandidate } from "../src/ranker/features.ts";
 import { installLearnedRanker, type RankingStore } from "../src/ranker/learned.ts";
+import { feedback, type Feedback } from "../src/ranker/feedback.ts";
 import { bundledModel, checkModel, ensembleValue, rankShares, scoreRows, treeValue, type RankerModel, type Tree } from "../src/ranker/model.ts";
 
 interface FixtureCandidate {
@@ -13,6 +14,7 @@ interface FixtureCandidate {
   bestChunk: string;
   bestChunkPos: number;
   chunks: { pos: number; sim: number }[];
+  feedback: Feedback;
   explain: { rrf: { totalScore: number; topRankBonus: number; contributions: { source: string; rank: number; backendScore: number }[] } };
 }
 
@@ -37,6 +39,7 @@ function candidate(c: FixtureCandidate): RankCandidate {
     ...(fts ? { fts: { rank: fts.rank, score: fts.backendScore } } : {}),
     ...(vec ? { vec: { rank: vec.rank, score: vec.backendScore } } : {}),
     chunks: c.chunks,
+    feedback: c.feedback,
   };
 }
 
@@ -54,6 +57,28 @@ test("the features are the training code's, column for column", () => {
 
 test("query words are distinct, lowercase, longer than two characters and not stop words", () => {
   assert.deepEqual(terms("How does the API key rotate? Rotate keys, API!"), ["api", "key", "rotate", "keys"]);
+});
+
+test("feedback moves the query toward the best candidates' closest chunks", () => {
+  const v = (...x: number[]) => Float64Array.from(x);
+  // Query along x. Fused top 3: a (x, y), b (y), c (no vectors); d along z is closest to nothing.
+  const s = Math.SQRT1_2;
+  const out = feedback([2, 0, 0], [[v(s, s, 0)], [v(0, 1, 0), v(1, 0, 0)], [], [v(0, 0, 1)]]);
+  // Best chunks: a (s, s, 0), b (1, 0, 0), c zero, d (0, 0, 1). Mean of the top 3: ((s + 1) / 3, s / 3, 0).
+  const m = [(s + 1) / 3, s / 3, 0];
+  const unit = (x: number[]) => x.map((e) => e / Math.hypot(...x));
+  const dot = (a: ArrayLike<number>, b: number[]) => b.reduce((t, e, i) => t + e * a[i]!, 0);
+  const p3 = unit([1 + m[0]!, m[1]!, 0]);
+  const p3n = unit(m);
+  const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-12, `${a} vs ${b}`);
+  close(out[0]!.prf3, dot(v(s, s, 0), p3));
+  close(out[1]!.prf3, Math.max(dot(v(0, 1, 0), p3), dot(v(1, 0, 0), p3)));
+  close(out[1]!.prf3n, Math.max(dot(v(0, 1, 0), p3n), dot(v(1, 0, 0), p3n)));
+  assert.deepEqual(out[2], { prf3: 0, prf3n: 0, prfs5: 0, cent: 0 });
+  // The 5 closest to the query are all four (c and d tie at 0; c first), so prfs5 uses the mean of all best chunks.
+  const all = [(s + 1) / 4, s / 4, 1 / 4];
+  close(out[3]!.prfs5, dot(v(0, 0, 1), unit([1 + all[0]!, all[1]!, all[2]!])));
+  close(out[3]!.cent, dot(v(0, 0, 1), unit(all)));
 });
 
 const stump = (threshold: number, low: number, high: number): Tree => ({ f: [0], t: [threshold], l: [~0], r: [~1], v: [low, high] });
@@ -128,7 +153,13 @@ function fakeStore() {
 }
 
 const chunkSource = (answer: "ok" | "none" = "ok") => ({
-  chunkSims: async (_embedding: number[], hashes: string[]) => (answer === "none" ? undefined : hashes.map((h, i) => [{ pos: 0, sim: 0.5 + i / 100 + (h === "h3" ? 0.3 : 0) }])),
+  candidateSims: async (_embedding: number[], hashes: string[]) =>
+    answer === "none"
+      ? undefined
+      : hashes.map((h, i) => {
+          const sim = 0.5 + i / 100 + (h === "h3" ? 0.3 : 0);
+          return { chunks: [{ pos: 0, sim }], feedback: { prf3: sim, prf3n: sim, prfs5: sim, cent: sim } };
+        }),
 });
 
 /** What hybridQuery does with the store: both lists, then a rerank of the fused candidates. */

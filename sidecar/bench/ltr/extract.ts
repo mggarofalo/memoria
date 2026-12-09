@@ -1,7 +1,8 @@
 /**
  * Records, for every query of the relevance set, the candidates a reranked search would send
- * to the reranker (the fused top 40, in RRF order), with QMD's score trace and the
- * similarity of the query to each of the candidate's stored chunk vectors. These are the
+ * to the reranker (the fused top 40, in RRF order), with QMD's score trace, the
+ * similarity of the query to each of the candidate's stored chunk vectors, and the
+ * candidate's feedback similarities (src/ranker/feedback.ts). These are the
  * raw material for training and evaluating a learned ranker offline.
  *
  *   source env.sh   # MEMORIA_QMD_WORKER_URL / _TOKEN of a worker serving embeds
@@ -12,6 +13,7 @@
 import { parseArgs } from "node:util";
 import { loadConfig } from "../../src/config.ts";
 import { openBackend, type OpenedBackend } from "../../src/store.ts";
+import { feedback } from "../../src/ranker/feedback.ts";
 import { appendJsonl, readJsonl } from "./io.ts";
 
 interface Query {
@@ -30,7 +32,7 @@ const qmdDb = (await import(new URL("./db.js", import.meta.resolve("@tobilu/qmd"
   loadSqliteVec(db: Db): void;
 };
 
-async function embed(text: string): Promise<Float32Array> {
+async function embed(text: string): Promise<number[]> {
   const url = process.env.MEMORIA_QMD_WORKER_URL!;
   const response = await fetch(`${url}/v1/embed`, {
     method: "POST",
@@ -39,33 +41,33 @@ async function embed(text: string): Promise<Float32Array> {
   });
   if (!response.ok) throw new Error(`embed ${response.status}`);
   const body = (await response.json()) as { embeddings: number[][] };
-  return Float32Array.from(body.embeddings[0]!);
+  return body.embeddings[0]!;
 }
 
-function unit(v: Float32Array): Float32Array {
+function unit(v: ArrayLike<number>): Float64Array {
   let n = 0;
-  for (const x of v) n += x * x;
+  for (let i = 0; i < v.length; i++) n += v[i]! * v[i]!;
   n = Math.sqrt(n) || 1;
-  return v.map((x) => x / n);
+  return Float64Array.from(v, (x) => x / n);
 }
 
-function dot(a: Float32Array, b: Float32Array): number {
+function dot(a: ArrayLike<number>, b: ArrayLike<number>): number {
   let s = 0;
   for (let i = 0; i < a.length; i++) s += a[i]! * b[i]!;
   return s;
 }
 
-function chunkSims(db: Db, displayPath: string, q: Float32Array): { pos: number; sim: number }[] {
+/** The document's stored chunks in order: where each starts, and its unit vector. */
+function chunkVectors(db: Db, displayPath: string): { pos: number; vector: Float64Array }[] {
   const slash = displayPath.indexOf("/");
   const doc = db.prepare("SELECT hash FROM documents WHERE collection = ? AND path = ? AND active = 1").get(displayPath.slice(0, slash), displayPath.slice(slash + 1)) as { hash: string } | undefined;
   if (!doc) return [];
   const rows = db.prepare("SELECT seq, pos FROM content_vectors WHERE hash = ? ORDER BY seq").all(doc.hash) as { seq: number; pos: number }[];
-  const out: { pos: number; sim: number }[] = [];
+  const out: { pos: number; vector: Float64Array }[] = [];
   for (const row of rows) {
     const v = db.prepare("SELECT embedding FROM vectors_vec WHERE hash_seq = ?").get(`${doc.hash}_${row.seq}`) as { embedding: Uint8Array } | undefined;
     if (!v) continue;
-    const vec = new Float32Array(v.embedding.buffer, v.embedding.byteOffset, v.embedding.byteLength / 4);
-    out.push({ pos: row.pos, sim: dot(unit(vec), q) });
+    out.push({ pos: row.pos, vector: unit(new Float32Array(v.embedding.buffer, v.embedding.byteOffset, v.embedding.byteLength / 4)) });
   }
   return out;
 }
@@ -96,6 +98,8 @@ async function main(): Promise<number> {
         continue;
       }
       const qv = unit(await embed(q.query));
+      const vectors = outcome.hits.map((h) => chunkVectors(db, h.displayPath));
+      const fed = feedback(qv, vectors.map((vs) => vs.map((c) => c.vector)));
       const cands = outcome.hits.map((h, rank) => ({
         doc: h.displayPath,
         title: h.title,
@@ -105,7 +109,8 @@ async function main(): Promise<number> {
         bestChunk: h.bestChunk,
         bestChunkPos: h.bestChunkPos,
         explain: h.explain,
-        chunks: chunkSims(db, h.displayPath, qv),
+        chunks: vectors[rank]!.map((c) => ({ pos: c.pos, sim: dot(c.vector, qv) })),
+        feedback: fed[rank],
       }));
       appendJsonl(values.out, { queryId: q.id, cands });
       console.error(`[${i + 1}/${queries.length}] ${q.id} ${cands.length}`);

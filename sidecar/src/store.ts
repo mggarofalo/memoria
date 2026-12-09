@@ -719,7 +719,7 @@ function learnedApplies(o: BackendSearchOptions): boolean {
 
 function vectorIndexIfAsked(options: OpenBackendOptions, dbPath: string, storeInternal: unknown): VectorIndex {
   const mode = options.vectorIndex ?? "off";
-  if (mode === "off") return { ready: Promise.resolve(false), chunkSims: async () => undefined, close: async () => {} };
+  if (mode === "off") return { ready: Promise.resolve(false), candidateSims: async () => undefined, close: async () => {} };
   return installVectorIndex(storeInternal as VectorSearchingStore, dbPath, mode, {
     ...(options.onVectorIndexReady ? { onReady: options.onVectorIndexReady } : {}),
     ...(options.onLlmWarning ? { onWarning: options.onLlmWarning } : {}),
