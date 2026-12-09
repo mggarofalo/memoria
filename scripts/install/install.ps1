@@ -19,8 +19,10 @@
 .PARAMETER NoPathUpdate
     Do not add the install directory to the user PATH.
 
-.PARAMETER PathVariable
-    The user environment variable to add the directory to. Only tests change this.
+.PARAMETER EnvironmentKey
+    The registry key under HKEY_CURRENT_USER that holds the user environment. The
+    directory is added to its value Path. Only tests change this, to a private key,
+    so they never write the real user environment.
 
 .EXAMPLE
     pwsh -File install.ps1 -Version v1.2.3
@@ -29,7 +31,7 @@ param(
     [string]$Version,
     [string]$InstallDir,
     [switch]$NoPathUpdate,
-    [string]$PathVariable = 'Path'
+    [string]$EnvironmentKey = 'Environment'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,19 +53,22 @@ function Test-AbsolutePath([string]$Path) {
     return $Path.StartsWith('/')
 }
 
-# Adds a directory to a user variable without damaging it, and returns whether it
-# changed anything. The usual [Environment]::GetEnvironmentVariable returns the
-# expanded value, and writing that back destroys every %VAR% entry and turns
-# REG_EXPAND_SZ into REG_SZ.
-function Add-ToUserPath([string]$Directory, [string]$Name) {
-    $Key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+# Adds a directory to the value Path under a key that holds the user environment,
+# without damaging it, and returns whether it changed anything. The usual
+# [Environment]::GetEnvironmentVariable returns the expanded value, and writing that
+# back destroys every %VAR% entry and turns REG_EXPAND_SZ into REG_SZ.
+function Add-ToUserPath([string]$Directory, [string]$KeyName) {
+    $Key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($KeyName, $true)
+    if ($null -eq $Key) {
+        throw "No registry key HKEY_CURRENT_USER\$KeyName."
+    }
     try {
-        $Current = $Key.GetValue($Name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $Current = $Key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         if (($Current -split ';') -contains $Directory) {
             return $false
         }
         $Updated = if ($Current) { "$($Current.TrimEnd(';'));$Directory" } else { $Directory }
-        $Key.SetValue($Name, $Updated, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        $Key.SetValue('Path', $Updated, [Microsoft.Win32.RegistryValueKind]::ExpandString)
         return $true
     } finally {
         $Key.Dispose()
@@ -212,8 +217,12 @@ try {
     Write-Info "Installed $Version to $Target"
 
     if (-not $NoPathUpdate) {
-        if (Add-ToUserPath $InstallDir $PathVariable) {
-            Send-EnvironmentChange
+        if (Add-ToUserPath $InstallDir $EnvironmentKey) {
+            # The broadcast always writes the real user environment, so a test's
+            # private key gets none.
+            if ($EnvironmentKey -eq 'Environment') {
+                Send-EnvironmentChange
+            }
             Write-Info "Added $InstallDir to your user PATH. Restart your terminal to pick it up."
         }
     }
