@@ -144,6 +144,14 @@ test("numeric and boolean settings are validated", () => {
   assert.equal(c.dbPath, "C:/x/index.sqlite");
 });
 
+test("the vector index mode defaults to stock and accepts only its three values", () => {
+  assert.equal(loadConfig({}).vectorIndex, "stock");
+  assert.equal(loadConfig({ MEMORIA_QMD_VECTOR_INDEX: " " }).vectorIndex, "stock");
+  assert.equal(loadConfig({ MEMORIA_QMD_VECTOR_INDEX: "Exact" }).vectorIndex, "exact");
+  assert.equal(loadConfig({ MEMORIA_QMD_VECTOR_INDEX: "off" }).vectorIndex, "off");
+  assert.throws(() => loadConfig({ MEMORIA_QMD_VECTOR_INDEX: "fast" }), /off, stock or exact/);
+});
+
 // --- the config file ------------------------------------------------------------
 
 async function configFile(content: unknown): Promise<string> {

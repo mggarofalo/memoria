@@ -38,6 +38,24 @@ function lettersIn(store: SqliteJobStore | null): DeadLetterBook {
   return new DeadLetterBook(store ? store.deadLetters() : null);
 }
 
+type Log = { info: (o: object, m: string) => void };
+
+/** Log lines that come before the logger does: held, then written once it arrives. */
+class HeldLog {
+  #log: Log | undefined;
+  #held: Array<(log: Log) => void> = [];
+
+  say(line: (log: Log) => void): void {
+    if (this.#log) line(this.#log);
+    else this.#held.push(line);
+  }
+
+  attach(log: Log): void {
+    this.#log = log;
+    for (const line of this.#held.splice(0)) line(log);
+  }
+}
+
 async function main(): Promise<void> {
   const config = loadConfig();
   const dbPath = config.dbPath ?? defaultDbPath();
@@ -47,6 +65,7 @@ async function main(): Promise<void> {
   // Beside the index but not in it: rebuilding index.sqlite leaves jobs alone. Only
   // job records live here, so nothing about this file may stop search from starting.
   const earlyWarnings: string[] = [];
+  const vectorLoaded = new HeldLog();
   const queueFile = config.queueDbPath ?? queueDbPathFor(dbPath);
   const opened = openJobStore(queueFile, (message) => earlyWarnings.push(message));
   let jobStore = opened.store;
@@ -60,6 +79,9 @@ async function main(): Promise<void> {
     onLlmCall: (entry) => log?.info(entry, "llm worker call"),
     onLlmDegraded: (entry) => log?.warn(entry, "llm worker call degraded"),
     onLlmWarning: (message) => (log ? log.warn({}, message) : earlyWarnings.push(message)),
+    vectorIndex: config.vectorIndex,
+    // A small index loads before the logger arrives, so the line waits for it.
+    onVectorIndexReady: (info) => vectorLoaded.say((l) => l.info({ rows: info.rows, mebibytes: Math.round(info.bytes / 2 ** 20), ms: Math.round(info.ms) }, "vector index loaded")),
     onVectorRepair: (rows) => earlyWarnings.push(`Removed ${rows} vector rows left with no vector by an interrupted write. Those documents will embed again.`),
   });
   const rg = spawnRipgrep();
@@ -77,6 +99,7 @@ async function main(): Promise<void> {
   });
   log = app.log;
   for (const message of earlyWarnings) app.log.warn(message);
+  vectorLoaded.attach(app.log);
   if (jobStore && jobStore.quarantined > 0) app.log.warn({ rows: jobStore.quarantined }, "set aside unreadable job rows in jobs_quarantine");
   app.log.info({ llm: config.llm.mode, rerankTransport: backend.llm.rerankTransport }, "llm mode");
   logExposure(app, config);

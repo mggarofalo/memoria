@@ -52,7 +52,8 @@ export interface CompleteRequest {
 
 export interface RerankBackend {
   readonly name: string;
-  score(query: string, documents: string[]): Promise<number[]>;
+  /** The query's tokens and each document's, already fitted to the context, all tokenized as user text. */
+  score(query: number[], documents: number[][]): Promise<number[]>;
 }
 
 export interface LlamaRoutes {
@@ -180,11 +181,9 @@ export class QmdTokensRerank implements RerankBackend {
     return this.#vocabulary;
   }
 
-  async score(query: string, documents: string[]): Promise<number[]> {
+  async score(query: number[], documents: number[][]): Promise<number[]> {
     const { head, middle, tail, yes, no } = await this.#fixedTokens();
-    const queryTokens = await this.#servers.tokenize("rerank", query);
-    const documentTokens = await mapLimited(documents, TOKENIZE_CONCURRENCY, (text) => this.#servers.tokenize("rerank", text));
-    const prompt = documentTokens.map((tokens) => [...head, ...queryTokens, ...middle, ...tokens, ...tail]);
+    const prompt = documents.map((tokens) => [...head, ...query, ...middle, ...tokens, ...tail]);
     const raw = await this.#servers.post("rerank", "completion", {
       prompt,
       n_predict: 1,
@@ -305,16 +304,21 @@ export class Inference {
     return this.#servers.tokenize("embed", fitted, false, true);
   }
 
-  /** QMD's budget: context size, less template overhead, less the query. */
+  /**
+   * QMD's budget: context size, less template overhead, less the query. Each
+   * document is tokenized once; one over budget is cut, turned back into text and
+   * tokenized again, as QMD does, since the cut can land inside a character.
+   */
   async rerank(query: string, documents: string[]): Promise<number[]> {
     const queryTokens = await this.#servers.tokenize("rerank", query);
     const budget = CONTEXT_SIZE.rerank - RERANK_TEMPLATE_OVERHEAD - queryTokens.length;
     if (budget <= 0) throw new InvalidRequest("query_too_long", "The query leaves no room for documents in the reranker's context");
     const fitted = await mapLimited(documents, TOKENIZE_CONCURRENCY, async (text) => {
       const tokens = await this.#servers.tokenize("rerank", text);
-      return tokens.length <= budget ? text : this.#servers.detokenize("rerank", tokens.slice(0, budget));
+      if (tokens.length <= budget) return tokens;
+      return this.#servers.tokenize("rerank", await this.#servers.detokenize("rerank", tokens.slice(0, budget)));
     });
-    return this.#rerank.score(query, fitted);
+    return this.#rerank.score(queryTokens, fitted);
   }
 
   /**

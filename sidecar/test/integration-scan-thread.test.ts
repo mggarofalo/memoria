@@ -26,6 +26,8 @@ const skip = process.env.MEMORIA_QMD_INTEGRATION === "1" ? false : "set MEMORIA_
 
 /** Enough documents that the scan takes seconds: on the main thread, that long without an answer. */
 const DOCUMENTS = 3_000;
+/** Extra turns that make a fixture transcript about 20 KB, the size real ones run to. */
+const REAL_SIZE = 160;
 
 function transcript(i: number, extraTurns = 0): string {
   const turns: string[] = [];
@@ -66,7 +68,9 @@ const TORN = `SELECT COUNT(*) AS n FROM documents d JOIN content c ON c.hash = d
   WHERE d.active = 1 AND NOT EXISTS (SELECT 1 FROM documents_fts f WHERE f.rowid = d.id AND f.body = c.doc)`;
 
 test("while a scan runs, /health and a search answer in tens of milliseconds", { skip, timeout: 600_000 }, async () => {
-  const { dbPath, corpus } = await index();
+  // Transcripts of about 20 KB, as real ones run. At the default size a fast machine scans all
+  // 3,000 in under a second (716 ms on an Apple M-series), too short for the bounds below to tell.
+  const { dbPath, corpus } = await index(DOCUMENTS, REAL_SIZE);
   await changeAll(corpus, "A change, so the scan writes every document.");
   const backend = await open(dbPath);
   const app = await buildApp({ backend, config: testConfig({ dbPath }) });
@@ -179,7 +183,7 @@ test("a scan with nothing to change takes no write lock: another connection writ
 
 test("removing thousands of deleted documents never holds a write on the main thread for long", { skip, timeout: 600_000 }, async () => {
   // Transcripts of about 20 KB, as real ones run: removing their text with secure_delete is what takes the time.
-  const { dbPath, corpus } = await index(DOCUMENTS, 160);
+  const { dbPath, corpus } = await index(DOCUMENTS, REAL_SIZE);
   const deleted = DOCUMENTS - 500;
   for (let i = 0; i < deleted; i++) await rm(path.join(corpus, `s-${String(i).padStart(5, "0")}.md`));
   const backend = await open(dbPath);
@@ -229,6 +233,24 @@ test("a write on the main thread during a scan waits for a group, not the scan, 
   }
 });
 
+/**
+ * Waits until the scan has committed its first group: some documents hold `note`, so a stop now
+ * lands partway. A fixed sleep raced the scan, which on a fast machine finished 2,000 documents first.
+ */
+async function partway(dbPath: string, note: string): Promise<void> {
+  const qmd = await import("@tobilu/qmd");
+  const reader = await qmd.createStore({ dbPath });
+  try {
+    const written = reader.internal.db.prepare(`SELECT COUNT(*) AS n FROM documents d JOIN content c ON c.hash = d.hash WHERE d.active = 1 AND instr(c.doc, ?) > 0`);
+    for (const started = Date.now(); Date.now() - started < 60_000; await new Promise((r) => setTimeout(r, 2))) {
+      if ((written.get(note) as { n: number }).n > 0) return;
+    }
+    assert.fail("the scan committed nothing in 60 s");
+  } finally {
+    await reader.close();
+  }
+}
+
 test("a scan asked to stop stops between documents, keeps what it wrote, and the next scan finishes the job", { skip, timeout: 600_000 }, async () => {
   const { dbPath, corpus } = await index(2_000);
   await changeAll(corpus, "Changed once.");
@@ -236,7 +258,7 @@ test("a scan asked to stop stops between documents, keeps what it wrote, and the
   try {
     const controller = new AbortController();
     const scan = backend.update({ signal: controller.signal });
-    await new Promise((r) => setTimeout(r, 400));
+    await partway(dbPath, "Changed once.");
     const asked = Date.now();
     controller.abort();
     await assert.rejects(scan, ScanStopped);
@@ -263,7 +285,7 @@ test("closing the backend mid-scan stops the scan, and the index is whole for th
   const backend = await open(dbPath);
   const scan = backend.update({});
   scan.catch(() => {});
-  await new Promise((r) => setTimeout(r, 400));
+  await partway(dbPath, "Changed again.");
   const started = Date.now();
   await backend.close();
   assert.ok(Date.now() - started < 2_000, `closed in ${Date.now() - started} ms`);
