@@ -42,7 +42,19 @@ export function compareGate(before: readonly GateLine[], after: readonly GateLin
     else if (isDeepStrictEqual(o.hits, l.hits)) out.same++;
     else out.different.push(key(l));
   }
+  // A search recorded before and not after was lost: that fails the gate too.
+  const now = new Set(after.map(key));
+  for (const k of old.keys()) if (!now.has(k)) out.missing.push(k);
   return out;
+}
+
+/** `norerank,rerank` and the like; anything else is refused rather than read as unreranked. */
+export function modesFrom(raw: string): boolean[] {
+  return raw.split(",").map((m) => {
+    const mode = m.trim();
+    if (mode !== "rerank" && mode !== "norerank") throw new Error(`--modes takes rerank and norerank, got "${mode}"`);
+    return mode === "rerank";
+  });
 }
 
 const readLines = (file: string): GateLine[] => readFileSync(file, "utf8").split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as GateLine);
@@ -80,7 +92,7 @@ async function main(): Promise<number> {
     console.error("Usage: node bench/search-gate.ts --db <copy of index.sqlite> --out file.jsonl [--queries file] [--modes norerank,rerank] | --compare before.jsonl after.jsonl");
     return 2;
   }
-  await record(values.db, values.queries, values.out, values.modes.split(",").map((m) => m.trim() === "rerank"));
+  await record(values.db, values.queries, values.out, modesFrom(values.modes));
   return 0;
 }
 

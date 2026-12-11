@@ -174,8 +174,18 @@ function ftsRowsIn(db, ftsQuery, ftsLimit, collection, limit, shared) {
             rows.push({ ...row, bm25_score: m.bm25_score });
     }
     rows.sort((a, b) => a.bm25_score - b.bm25_score || a.id - b.id);
+    // A write between these reads can drop a row's content (src/fts-pool.ts reads on threads of
+    // its own while the main thread writes): that row is left out, as one statement would have.
     const bodyOf = db.prepare(\`SELECT doc FROM content WHERE hash = ?\`);
-    return rows.slice(0, limit).map(row => ({ ...row, body: bodyOf.get(row.hash).doc }));
+    const kept = [];
+    for (const row of rows) {
+        if (kept.length >= limit)
+            break;
+        const body = bodyOf.get(row.hash)?.doc;
+        if (body !== undefined)
+            kept.push({ ...row, body });
+    }
+    return kept;
 }
 `;
 

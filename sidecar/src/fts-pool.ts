@@ -99,6 +99,7 @@ export function installFtsPool(store: FtsSearchingStore, dbPath: string, threads
     return any;
   });
   let nextId = 0;
+  let closed = false;
 
   store.searchFTS = async (query, limit, collectionName) => {
     const thread = leastBusy(pool);
@@ -106,7 +107,8 @@ export function installFtsPool(store: FtsSearchingStore, dbPath: string, threads
     try {
       return await thread.ask({ id: nextId++, query, limit, collections: collectionName });
     } catch (err) {
-      onWarning(`a keyword search failed on its thread, QMD's keyword search answered: ${err instanceof Error ? err.message : String(err)}`);
+      // Closing hands a search still in flight to QMD; nothing failed.
+      if (!closed) onWarning(`a keyword search failed on its thread, QMD's keyword search answered: ${err instanceof Error ? err.message : String(err)}`);
       return stock(query, limit, collectionName);
     }
   };
@@ -114,6 +116,7 @@ export function installFtsPool(store: FtsSearchingStore, dbPath: string, threads
   return {
     ready,
     close: async () => {
+      closed = true;
       store.searchFTS = stock;
       for (const t of pool) {
         t.worker.removeAllListeners("exit");
