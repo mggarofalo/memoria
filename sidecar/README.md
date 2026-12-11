@@ -70,6 +70,7 @@ Everything is an environment variable, except that in remote LLM mode the worker
 | `MEMORIA_QMD_GREP_MAX_FILE_BYTES` | `33554432` | Files larger than this are not searched, and are counted in `documentsSkipped`. |
 | `MEMORIA_QMD_KEEP_WARM` | `1` | Disable the SDK's 5-minute idle model unload. |
 | `MEMORIA_QMD_WARMUP` | `1` | Load models at startup. |
+| `MEMORIA_QMD_VECTOR_INDEX` | `stock` | Vector search from an in-memory index on its own thread: `stock` answers as QMD's sqlite-vec scan does, `exact` gives each collection its true nearest files (QMD's scan can miss some in a collection of more than 20,000 chunks), `off` uses QMD's scan. Holds about 4.9 KB per chunk vector at 1,024 dimensions outside the V8 heap (about 1.1 GB for 225,000), loads in the background at startup while QMD's scan answers, and picks up new embeddings before each search. |
 | `MEMORIA_QMD_LOG_LEVEL` | `info` | pino level. |
 | `MEMORIA_QMD_REINDEX_DEBOUNCE_MS` | `60000` | Quiet period after a document write before its index update runs. `0` turns the debounce off. |
 | `MEMORIA_QMD_REINDEX_MAX_WAIT_MS` | `300000` | Longest an update can wait from its first write, so steady ingest cannot starve the index. |

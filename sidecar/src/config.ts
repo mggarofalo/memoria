@@ -9,6 +9,7 @@ import type { Capability, PoolWorkerConfig, WorkerAvailability } from "./llm/typ
  */
 import { resolveSecret } from "./secret-file.ts";
 import type { LlmOptions } from "./store.ts";
+import type { VectorIndexMode } from "./vector-index.ts";
 
 export interface SidecarConfig {
   /** Interface to bind. Loopback by default; set a LAN address to serve Memoria.Api. */
@@ -40,6 +41,11 @@ export interface SidecarConfig {
   /** Searches that may wait for a turn. Past that, or `searchMaxWaitMs`, a 503. */
   searchQueue: number;
   searchMaxWaitMs: number;
+  /**
+   * The in-memory vector index (src/vector-index.ts): `stock`, QMD's own vector answers off the
+   * main thread; `exact`, each collection's true nearest files; `off`, QMD's sqlite-vec scan.
+   */
+  vectorIndex: VectorIndexMode;
   /** Greps running at once, behind a gate of their own. Each runs one `rg` on one thread. */
   grepConcurrency: number;
   /** Greps that may wait for a turn. Past that, or `grepMaxWaitMs`, a 503. */
@@ -363,6 +369,12 @@ function loadWorkers(env: NodeJS.ProcessEnv, file: ConfigFile): PoolWorkerConfig
   return [{ name: url.host, url: raw, token, capabilities: [...CAPABILITIES], priority: 100, maxConcurrent: 4 }];
 }
 
+function readVectorIndexMode(raw: string | undefined): VectorIndexMode {
+  const mode = trimmed(raw)?.toLowerCase() ?? "stock";
+  if (mode === "off" || mode === "stock" || mode === "exact") return mode;
+  throw new Error(`MEMORIA_QMD_VECTOR_INDEX must be off, stock or exact, got "${raw}"`);
+}
+
 /** Unset and blank mean the same. */
 function trimmed(value: string | undefined): string | undefined {
   return value?.trim() || undefined;
@@ -453,6 +465,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SidecarConfig 
     grepMaxResponseBytes: readInt(env.MEMORIA_QMD_GREP_MAX_RESPONSE_BYTES, 1_048_576, "MEMORIA_QMD_GREP_MAX_RESPONSE_BYTES", 4096, 8 * 1_048_576),
     grepMaxFileBytes: readInt(env.MEMORIA_QMD_GREP_MAX_FILE_BYTES, 32 * 1_048_576, "MEMORIA_QMD_GREP_MAX_FILE_BYTES", 1024, 256 * 1_048_576),
     keepWarm: readBool(env.MEMORIA_QMD_KEEP_WARM, true),
+    vectorIndex: readVectorIndexMode(env.MEMORIA_QMD_VECTOR_INDEX),
     warmup: readBool(env.MEMORIA_QMD_WARMUP, true),
     logLevel: trimmed(env.MEMORIA_QMD_LOG_LEVEL) ?? "info",
     searchMaxLimit: readInt(env.MEMORIA_QMD_SEARCH_MAX_LIMIT, 100, "MEMORIA_QMD_SEARCH_MAX_LIMIT", 1, 1000),
