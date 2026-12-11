@@ -14,6 +14,7 @@ import { instrumentSearch } from "./spans.ts";
 import { installFtsPool, type FtsPool, type FtsSearchingStore } from "./fts-pool.ts";
 import { installVectorIndex, type VectorIndex, type VectorIndexMode, type VectorSearchingStore } from "./vector-index.ts";
 import { inBatches, ScanStopped } from "./scan-batches.ts";
+import type { SearchFtsOn } from "./fts-worker.ts";
 import type { ContextOf } from "./vector-search.ts";
 import type { TableDb } from "./vector-table.ts";
 import { withShortBusyTimeout } from "./sqlite-busy.ts";
@@ -655,6 +656,19 @@ export async function scanIndex(request: ScanRequest, shouldStop: () => boolean)
   } finally {
     await store.close();
   }
+}
+
+/**
+ * A keyword search thread's connection (src/fts-worker.ts), read-only, and QMD's own `searchFTS`.
+ * Here so that `@tobilu/qmd` is loaded from this file only.
+ */
+export async function openFtsReader(dbPath: string): Promise<{ db: unknown; searchFTS: SearchFtsOn }> {
+  const entry = import.meta.resolve("@tobilu/qmd");
+  const dbModule = (await import(new URL("./db.js", entry).href)) as { openDatabase(path: string): { exec(sql: string): unknown } };
+  const storeModule = (await import(new URL("./store.js", entry).href)) as { searchFTS: SearchFtsOn };
+  const db = dbModule.openDatabase(dbPath);
+  db.exec("PRAGMA query_only = ON");
+  return { db, searchFTS: storeModule.searchFTS };
 }
 
 /**

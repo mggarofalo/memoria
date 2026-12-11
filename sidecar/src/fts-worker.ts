@@ -4,6 +4,7 @@
  * thread's connection would give, and the main event loop stays free while SQLite works.
  */
 import { parentPort, workerData } from "node:worker_threads";
+import { openFtsReader } from "./store.ts";
 
 export interface FtsWorkerData {
   dbPath: string;
@@ -33,12 +34,8 @@ async function main(): Promise<void> {
   const data = workerData as FtsWorkerData;
   const post = (m: FtsWorkerMessage) => port.postMessage(m);
   try {
-    const entry = import.meta.resolve("@tobilu/qmd");
-    const dbModule = (await import(new URL("./db.js", entry).href)) as { openDatabase(path: string): { exec(sql: string): unknown } };
-    const storeModule = (await import(new URL("./store.js", entry).href)) as { searchFTS: SearchFtsOn };
-    const db = dbModule.openDatabase(data.dbPath);
-    db.exec("PRAGMA query_only = ON");
-    port.on("message", (request: FtsWorkerRequest) => post(answer(storeModule.searchFTS, db, request)));
+    const { db, searchFTS } = await openFtsReader(data.dbPath);
+    port.on("message", (request: FtsWorkerRequest) => post(answer(searchFTS, db, request)));
     post({ type: "ready" });
   } catch (err) {
     post({ type: "failed", error: err instanceof Error ? err.message : String(err) });
