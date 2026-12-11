@@ -19,6 +19,7 @@
     "test:integration:coverage": "node ../node_modules/c8/bin/c8.js --config .c8rc.integration.json node --test --test-reporter=spec \"test/integration*.test.ts\"",
     "test:live": "node --test --test-reporter=spec test/live-worker.test.ts",
     "bench:parity": "node --max-old-space-size=6144 bench/parity.ts",
+    "bench:latency": "node --max-old-space-size=4096 bench/latency.ts",
     "openapi": "node scripts/write-openapi.ts",
     "openapi:check": "node scripts/write-openapi.ts --check",
     "check": "npm run typecheck && npm test && npm run openapi:check",

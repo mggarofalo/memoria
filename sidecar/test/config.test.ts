@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { isLoopbackHost, loadConfig } from "../src/config.ts";
+import { isLoopbackHost, llmOptionsFrom, loadConfig } from "../src/config.ts";
 
 test("defaults bind loopback on 8282 with warm models", () => {
   const c = loadConfig({});
@@ -61,6 +61,23 @@ test("remote mode needs a clean worker URL and, off loopback, a token", () => {
   assert.deepEqual(remote({ MEMORIA_QMD_WORKER_URL: "http://127.0.0.1:8383" }).llm, { mode: "remote", workers: one("http://127.0.0.1:8383", undefined), fallback: true, embedDimensions: 768, pollMs: 10_000, embedBatchBytes: 262_144, embedConcurrency: 0, interactiveReserve: 1, rerankTimeoutMs: 20_000, searchDeadlineMs: 60_000 });
   assert.deepEqual(remote({ MEMORIA_QMD_WORKER_URL: "http://[::1]:8383" }).llm.mode, "remote");
   assert.deepEqual(remote({ MEMORIA_QMD_WORKER_URL: "http://192.168.1.20:8383", MEMORIA_QMD_WORKER_TOKEN: TOKEN, MEMORIA_QMD_LLM_FALLBACK: "0", MEMORIA_QMD_EMBED_DIMENSIONS: "0", MEMORIA_QMD_WORKER_POLL_MS: "500", MEMORIA_QMD_EMBED_BATCH_BYTES: "2048" }).llm, { mode: "remote", workers: one("http://192.168.1.20:8383", TOKEN), fallback: false, embedDimensions: 0, pollMs: 500, embedBatchBytes: 2048, embedConcurrency: 0, interactiveReserve: 1, rerankTimeoutMs: 20_000, searchDeadlineMs: 60_000 });
+});
+
+test("llmOptionsFrom hands the backend the service's model settings", () => {
+  assert.deepEqual(llmOptionsFrom(loadConfig({})), { mode: "local" });
+  const config = loadConfig({ MEMORIA_QMD_LLM: "remote", MEMORIA_QMD_WORKER_URL: "http://127.0.0.1:8383", MEMORIA_QMD_RERANK_TIMEOUT_MS: "1234" });
+  assert.deepEqual(llmOptionsFrom(config), {
+    mode: "remote",
+    workers: config.llm.mode === "remote" ? config.llm.workers : [],
+    embedDimensions: 768,
+    fallback: true,
+    statusPollMs: 10_000,
+    embedBatchBytes: 262_144,
+    embedConcurrency: 0,
+    interactiveReserve: 1,
+    rerankTimeoutMs: 1234,
+    searchDeadlineMs: 60_000,
+  });
 });
 
 test("a worker list names each token's environment variable and holds no secrets itself", () => {

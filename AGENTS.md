@@ -89,6 +89,7 @@ MEMORIA_QMD_INTEGRATION=1 npm run test:integration        # real SDK on a temp f
 MEMORIA_QMD_INTEGRATION=1 npm run test:integration:coverage   # the same, with its own line gate
 MEMORIA_QMD_WORKER_URL=... npm run test:live              # opt-in, against a real worker
 MEMORIA_QMD_WORKER_URL=... npm run bench:parity -- --db <index>   # opt-in, in-process versus worker
+MEMORIA_QMD_LLM=remote MEMORIA_QMD_WORKER_URL=... npm run bench:latency -- --db <copy of index>   # opt-in, p50/p95 per search stage; writes to the index it is given
 ```
 
 The sidecar's grep tests run the real `rg` when it is on `PATH`, and skip without it; install ripgrep to run them locally. The sidecar's `npm test` and `npm run typecheck` also cover `worker/` and `scripts/release/`, and its typecheck covers `scripts/e2e/`. CI runs `npm run test:coverage` in `sidecar/` and in `scripts/release/`, and the sidecar's integration tests under `npm run test:integration:coverage`. The worker has its own `npm test`, `npm run test:coverage`, and `npm run typecheck`, and its own CI job.

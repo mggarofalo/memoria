@@ -10,6 +10,7 @@ import { collectionsToKeep, type CollectionRoot } from "./collection-roots.ts";
 import { DeadLetterBook, documentHolds, moveLegacyLetters } from "./dead-letters.ts";
 import { purgeDeleted, removedAny, truncateLog, type PurgeDb } from "./purge.ts";
 import { ScanThreads } from "./scan.ts";
+import { instrumentSearch } from "./spans.ts";
 import { inBatches, ScanStopped } from "./scan-batches.ts";
 import { withShortBusyTimeout } from "./sqlite-busy.ts";
 import { WriteGate, yieldToMainWrites } from "./write-gate.ts";
@@ -238,6 +239,8 @@ export interface OpenBackendOptions {
    * holds it (src/main.ts). Without one they are kept in memory, as for a tool.
    */
   deadLetters?: DeadLetterBook;
+  /** Time each search's stages into the trace `traced()` opens (src/spans.ts). For the latency benchmark. */
+  spans?: boolean;
 }
 
 /** Direct access to the model path, bypassing `llm_cache`. For the parity benchmark. */
@@ -633,6 +636,11 @@ export async function scanIndex(request: ScanRequest, shouldStop: () => boolean)
   }
 }
 
+/** Stage timing for the latency benchmark, on the store and the LLM searches reach (src/spans.ts). */
+function spansIfAsked(options: OpenBackendOptions, storeInternal: unknown, llm: unknown): void {
+  if (options.spans) instrumentSearch(storeInternal as never, llm as never);
+}
+
 /**
  * Open the real QMD store. The index must already exist — the sidecar serves
  * an index the host maintains with `qmd`, it does not create one.
@@ -676,6 +684,7 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
   const setAside = (): number => tolerated(() => wired?.deadLetters().length ?? 0, 0, options);
   const active = (remote ?? llm) as unknown as LlmSurface;
   const unexpanded = withholdExpansion(store.internal as unknown as ExpandingStore);
+  spansIfAsked(options, store.internal, internal.llm);
   const ignoreStatement = db.prepare(`SELECT ignore_patterns AS patterns FROM store_collections WHERE name = ?`);
 
   const runSearch = async (o: BackendSearchOptions): Promise<SearchHit[]> => {
