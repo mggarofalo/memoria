@@ -13,6 +13,8 @@ import { ScanThreads } from "./scan.ts";
 import { instrumentSearch } from "./spans.ts";
 import { installVectorIndex, type VectorIndex, type VectorIndexMode, type VectorSearchingStore } from "./vector-index.ts";
 import { inBatches, ScanStopped } from "./scan-batches.ts";
+import type { ContextOf } from "./vector-search.ts";
+import type { TableDb } from "./vector-table.ts";
 import { withShortBusyTimeout } from "./sqlite-busy.ts";
 import { WriteGate, yieldToMainWrites } from "./write-gate.ts";
 import type { DeadLetter, DegradedReason, EmbeddingResult, LlmCallSink, LlmHealth, LlmSurface, PoolLoad, PoolWorkerConfig, Queryable, RerankDocument, RerankResult, WorkerView } from "./llm/types.ts";
@@ -641,6 +643,20 @@ export async function scanIndex(request: ScanRequest, shouldStop: () => boolean)
   } finally {
     await store.close();
   }
+}
+
+/**
+ * The vector index thread's connection (src/vector-index-worker.ts): read-only, with sqlite-vec
+ * loaded, and QMD's context lookup. Here so that `@tobilu/qmd` is loaded from this file only.
+ */
+export async function openVectorReader(dbPath: string): Promise<{ db: TableDb; contextOf: ContextOf }> {
+  const entry = import.meta.resolve("@tobilu/qmd");
+  const dbModule = (await import(new URL("./db.js", entry).href)) as { openDatabase(path: string): TableDb; loadSqliteVec(db: TableDb): void };
+  const storeModule = (await import(new URL("./store.js", entry).href)) as { getContextForFile: ContextOf };
+  const db = dbModule.openDatabase(dbPath);
+  dbModule.loadSqliteVec(db);
+  db.exec("PRAGMA query_only = ON");
+  return { db, contextOf: storeModule.getContextForFile };
 }
 
 /** The in-memory vector index, when asked for. Its warnings are an operator's to read. */

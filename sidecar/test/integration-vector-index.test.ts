@@ -152,7 +152,11 @@ test("the vector index answers as QMD's searchVec does, and follows writes", { s
     assert.equal(asked, 0);
     assert.deepEqual(await holder.searchVec("q", "test", 5, ["small"]), []);
     assert.equal(asked, 1);
+    // A search still waiting on the thread when the index closes settles, through QMD's.
+    const inFlight = holder.searchVec("q", "test", 5, ["small"], undefined, Array.from({ length: DIM }, add));
     await third.close();
+    assert.deepEqual(await inFlight, []);
+    assert.equal(asked, 2);
     assert.equal(holder.searchVec, own);
     assert.deepEqual(warnings, []);
   } finally {
@@ -189,4 +193,35 @@ test("the vector index falls back to QMD when it cannot load, and the backend wi
     await off.close();
   }
   assert.deepEqual(scopedNames(undefined), undefined);
+});
+
+test("a reload that fails leaves QMD answering every search until it succeeds", { skip: enabled ? false : "set MEMORIA_QMD_INTEGRATION=1", timeout: 120_000 }, async () => {
+  const root = await tempDir("memoria-qmd-vector-reload-");
+  const dbPath = await buildIndex(root);
+  const qmd = await import("@tobilu/qmd");
+  const store = await qmd.createStore({ dbPath });
+  const stock = (store.internal as unknown as Internal).searchVec;
+  const warnings: string[] = [];
+  const holder = { searchVec: stock };
+  const index = installVectorIndex(holder, dbPath, "stock", { onWarning: (m) => warnings.push(m) });
+  const writer = await qmd.createStore({ dbPath });
+  try {
+    assert.equal(await index.ready, true);
+    // Vectors of 8 dimensions, which the index cannot hold: the schema changes, and the reload throws.
+    const w = writer.internal as unknown as Internal;
+    w.db.exec("DROP TABLE vectors_vec");
+    w.ensureVecTable(8);
+    const hash = (w.db.prepare("SELECT hash FROM documents WHERE collection = 'tiny' ORDER BY path LIMIT 1").all() as Array<{ hash: string }>)[0]!.hash;
+    w.insertEmbedding(hash, 0, 0, Float32Array.from({ length: 8 }, (_, i) => i + 1), "test", "2026-01-03");
+    const query = Array.from({ length: 8 }, (_, i) => 8 - i);
+    const expected = await stock("q", "test", 5, undefined, undefined, query);
+    assert.equal(expected.length, 1);
+    // Each search, not only the first after the change, falls back rather than finding nothing.
+    for (let i = 0; i < 3; i++) assert.deepEqual(await holder.searchVec("q", "test", 5, undefined, undefined, query), expected);
+    assert.equal(warnings.filter((m) => /not a positive multiple of 16/.test(m)).length, 3);
+  } finally {
+    await writer.close();
+    await index.close();
+    await store.close();
+  }
 });

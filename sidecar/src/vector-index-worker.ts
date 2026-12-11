@@ -13,6 +13,7 @@
  */
 import { parentPort, workerData } from "node:worker_threads";
 import { performance } from "node:perf_hooks";
+import { openVectorReader } from "./store.ts";
 import { VectorTable, type TableDb } from "./vector-table.ts";
 import { VectorSearch, type ContextOf, type VectorSearchMode } from "./vector-search.ts";
 
@@ -72,20 +73,27 @@ class VectorIndexThread {
     const started = performance.now();
     this.table = undefined;
     this.search = undefined;
+    // Recorded only once every vector is read: should the read throw, the next search tries again.
+    this.generation = { data: -1, schema: -1 };
+    const table = this.readAll();
     this.generation = generation;
-    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vectors_vec'").get()) return;
+    if (!table) return;
+    this.table = table;
+    this.search = new VectorSearch(this.db, table, this.contextOf);
+    this.search.refreshHoldings();
+    this.post({ type: "ready", rows: table.live, bytes: table.memoryBytes, ms: performance.now() - started });
+  }
+
+  private readAll(): VectorTable | undefined {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vectors_vec'").get()) return undefined;
     const { n, last } = this.db.prepare("SELECT count(*) AS n, coalesce(max(rowid), 0) AS last FROM vectors_vec_rowids").get() as { n: number; last: number };
     let table: VectorTable | undefined;
     for (const row of this.db.prepare("SELECT hash_seq, embedding FROM vectors_vec").iterate() as IterableIterator<{ hash_seq: string; embedding: Uint8Array }>) {
       table ??= new VectorTable(row.embedding.byteLength / 4, n);
       table.append(row.hash_seq, row.embedding);
     }
-    if (!table) return;
-    table.lastRowid = last;
-    this.table = table;
-    this.search = new VectorSearch(this.db, table, this.contextOf);
-    this.search.refreshHoldings();
-    this.post({ type: "ready", rows: table.live, bytes: table.memoryBytes, ms: performance.now() - started });
+    if (table) table.lastRowid = last;
+    return table;
   }
 
   /** Bring the table up to date with the index, cheaply when nothing changed. */
@@ -145,13 +153,8 @@ async function main(): Promise<void> {
   const data = workerData as VectorWorkerData;
   const post = (m: VectorWorkerMessage) => port.postMessage(m);
   try {
-    const entry = import.meta.resolve("@tobilu/qmd");
-    const dbModule = (await import(new URL("./db.js", entry).href)) as { openDatabase(path: string): TableDb; loadSqliteVec(db: TableDb): void };
-    const storeModule = (await import(new URL("./store.js", entry).href)) as { getContextForFile: ContextOf };
-    const db = dbModule.openDatabase(data.dbPath);
-    dbModule.loadSqliteVec(db);
-    db.exec("PRAGMA query_only = ON");
-    const thread = new VectorIndexThread(db, storeModule.getContextForFile, data.mode, post);
+    const { db, contextOf } = await openVectorReader(data.dbPath);
+    const thread = new VectorIndexThread(db, contextOf, data.mode, post);
     thread.start();
     port.on("message", (request: VectorWorkerRequest) => {
       try {

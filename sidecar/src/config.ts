@@ -41,12 +41,12 @@ export interface SidecarConfig {
   /** Searches that may wait for a turn. Past that, or `searchMaxWaitMs`, a 503. */
   searchQueue: number;
   searchMaxWaitMs: number;
-  /** Greps running at once, behind a gate of their own. Each runs one `rg` on one thread. */
   /**
    * The in-memory vector index (src/vector-index.ts): `stock`, QMD's own vector answers off the
    * main thread; `exact`, each collection's true nearest files; `off`, QMD's sqlite-vec scan.
    */
   vectorIndex: VectorIndexMode;
+  /** Greps running at once, behind a gate of their own. Each runs one `rg` on one thread. */
   grepConcurrency: number;
   /** Greps that may wait for a turn. Past that, or `grepMaxWaitMs`, a 503. */
   grepQueue: number;
@@ -369,13 +369,13 @@ function loadWorkers(env: NodeJS.ProcessEnv, file: ConfigFile): PoolWorkerConfig
   return [{ name: url.host, url: raw, token, capabilities: [...CAPABILITIES], priority: 100, maxConcurrent: 4 }];
 }
 
-/** Unset and blank mean the same. */
 function readVectorIndexMode(raw: string | undefined): VectorIndexMode {
   const mode = trimmed(raw)?.toLowerCase() ?? "stock";
   if (mode === "off" || mode === "stock" || mode === "exact") return mode;
   throw new Error(`MEMORIA_QMD_VECTOR_INDEX must be off, stock or exact, got "${raw}"`);
 }
 
+/** Unset and blank mean the same. */
 function trimmed(value: string | undefined): string | undefined {
   return value?.trim() || undefined;
 }

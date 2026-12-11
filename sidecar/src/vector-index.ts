@@ -104,6 +104,9 @@ export function installVectorIndex(store: VectorSearchingStore, dbPath: string, 
       settle(false);
       usable = false;
       store.searchVec = stock;
+      // A search still waiting on the thread would otherwise never settle.
+      for (const p of pending.values()) p.reject(new Error("the vector index closed"));
+      pending.clear();
       await worker.terminate();
     },
   };
