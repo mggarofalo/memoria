@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { llmOptionsFrom, loadConfig } from "../src/config.ts";
 import { stageTimes, timed, traced } from "../src/spans.ts";
 import { openBackend, type OpenedBackend } from "../src/store.ts";
+import { FTS_THREADS } from "../src/fts-pool.ts";
 import {
   chooseCollections,
   defaultCollections,
@@ -134,7 +135,7 @@ async function runGroup(ctx: Context, queries: LatencyQuery[], mode: Mode, concu
   return summary;
 }
 
-const USAGE = "Usage: node bench/latency.ts --db <copy of index.sqlite> [--queries bench/queries.json] [--modes cold,warm,norerank] [--concurrency 1,4] [--reps 3] [--limit 10] [--topology native] [--out-dir dir] [--sha sha] [--tap-log tap.jsonl] [--quiet-load 8] [--collections a,b|none]";
+const USAGE = "Usage: node bench/latency.ts --db <copy of index.sqlite> [--queries bench/queries.json] [--modes cold,warm,norerank] [--concurrency 1,4] [--reps 3] [--limit 10] [--topology native] [--out-dir dir] [--sha sha] [--tap-log tap.jsonl] [--quiet-load 8] [--collections a,b|none] [--fts-threads 4]";
 
 async function main(): Promise<number> {
   const { values } = parseArgs({
@@ -151,6 +152,7 @@ async function main(): Promise<number> {
       "tap-log": { type: "string" },
       "quiet-load": { type: "string" },
       collections: { type: "string" },
+      "fts-threads": { type: "string", default: String(FTS_THREADS) },
     },
   });
   if (!values.db) {
@@ -173,10 +175,12 @@ async function main(): Promise<number> {
     llm: llmOptionsFrom(config),
     spans: true,
     vectorIndex: config.vectorIndex,
+    ftsThreads: Number(values["fts-threads"]),
     onLlmDegraded: (entry) => console.error(JSON.stringify(entry)),
   });
   try {
     console.error(`vector index answering: ${await backend.vectorIndexReady}`);
+    console.error(`keyword search threads answering: ${await backend.ftsThreadsReady}`);
     const collections = chooseCollections(values.collections, defaultCollections(await backend.getDefaultCollectionNames(), (await backend.listCollections()).map((c) => c.name)));
     const ctx: Context = { backend, collections, limit: Number(values.limit), tapLog: values["tap-log"], quietLoad: values["quiet-load"] === undefined ? undefined : Number(values["quiet-load"]), base: { run, sha, topology: values.topology }, out };
     console.error(`${queries.length} queries over ${collections?.join(", ") ?? "every collection, unfiltered"}; writing ${out}`);

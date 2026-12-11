@@ -11,8 +11,10 @@ import { DeadLetterBook, documentHolds, moveLegacyLetters } from "./dead-letters
 import { purgeDeleted, removedAny, truncateLog, type PurgeDb } from "./purge.ts";
 import { ScanThreads } from "./scan.ts";
 import { instrumentSearch } from "./spans.ts";
+import { installFtsPool, type FtsPool, type FtsSearchingStore } from "./fts-pool.ts";
 import { installVectorIndex, type VectorIndex, type VectorIndexMode, type VectorSearchingStore } from "./vector-index.ts";
 import { inBatches, ScanStopped } from "./scan-batches.ts";
+import type { SearchFtsOn } from "./fts-worker.ts";
 import type { ContextOf } from "./vector-search.ts";
 import type { TableDb } from "./vector-table.ts";
 import { withShortBusyTimeout } from "./sqlite-busy.ts";
@@ -248,6 +250,8 @@ export interface OpenBackendOptions {
   vectorIndex?: VectorIndexMode;
   /** Told when the vector index has loaded and answers searches. */
   onVectorIndexReady?: (info: { rows: number; bytes: number; ms: number }) => void;
+  /** Answer keyword searches on this many threads of their own (src/fts-pool.ts). None unless asked. */
+  ftsThreads?: number;
 }
 
 /** Direct access to the model path, bypassing `llm_cache`. For the parity benchmark. */
@@ -269,6 +273,8 @@ export interface OpenedBackend extends QmdBackend {
   readonly llm: LlmProbe;
   /** Settles when the vector index answers searches (true), or never will (false, also when off). */
   readonly vectorIndexReady: Promise<boolean>;
+  /** Settles when the keyword search threads answer searches: true, or false if none will. */
+  readonly ftsThreadsReady: Promise<boolean>;
 }
 
 /** `dist/llm.js` exports the SDK does not re-export from its entry point. */
@@ -350,6 +356,12 @@ export function repairVectorRows(db: { prepare(sql: string): { get(...a: unknown
 /** The SDK's internal store, as `hybridQuery` reaches its expansion. Pinned by test/llm-surface.test.ts. */
 export interface ExpandingStore {
   expandQuery(query: string, model?: string): Promise<unknown[]>;
+  /**
+   * Read by the patched `hybridQuery` (scripts/patch-qmd.ts): with expansion withheld, the
+   * query's own embedding is the whole batch, so it starts that and its vector search
+   * alongside keyword search.
+   */
+  expansionWithheld?: () => boolean;
 }
 
 /**
@@ -363,6 +375,7 @@ export function withholdExpansion(store: ExpandingStore): AsyncLocalStorage<bool
   const scope = new AsyncLocalStorage<boolean>();
   const expand = store.expandQuery.bind(store);
   store.expandQuery = (query, model) => (scope.getStore() === true ? Promise.resolve([]) : expand(query, model));
+  store.expansionWithheld = () => scope.getStore() === true;
   return scope;
 }
 
@@ -646,6 +659,19 @@ export async function scanIndex(request: ScanRequest, shouldStop: () => boolean)
 }
 
 /**
+ * A keyword search thread's connection (src/fts-worker.ts), read-only, and QMD's own `searchFTS`.
+ * Here so that `@tobilu/qmd` is loaded from this file only.
+ */
+export async function openFtsReader(dbPath: string): Promise<{ db: unknown; searchFTS: SearchFtsOn }> {
+  const entry = import.meta.resolve("@tobilu/qmd");
+  const dbModule = (await import(new URL("./db.js", entry).href)) as { openDatabase(path: string): { exec(sql: string): unknown } };
+  const storeModule = (await import(new URL("./store.js", entry).href)) as { searchFTS: SearchFtsOn };
+  const db = dbModule.openDatabase(dbPath);
+  db.exec("PRAGMA query_only = ON");
+  return { db, searchFTS: storeModule.searchFTS };
+}
+
+/**
  * The vector index thread's connection (src/vector-index-worker.ts): read-only, with sqlite-vec
  * loaded, and QMD's context lookup. Here so that `@tobilu/qmd` is loaded from this file only.
  */
@@ -667,6 +693,12 @@ function vectorIndexIfAsked(options: OpenBackendOptions, dbPath: string, storeIn
     ...(options.onVectorIndexReady ? { onReady: options.onVectorIndexReady } : {}),
     ...(options.onLlmWarning ? { onWarning: options.onLlmWarning } : {}),
   });
+}
+
+/** Keyword search on threads of its own, when asked for. */
+function ftsPoolIfAsked(options: OpenBackendOptions, dbPath: string, storeInternal: unknown): FtsPool {
+  if (!options.ftsThreads) return { ready: Promise.resolve(false), close: async () => {} };
+  return installFtsPool(storeInternal as FtsSearchingStore, dbPath, options.ftsThreads, options.onLlmWarning);
 }
 
 /** Stage timing for the latency benchmark, on the store and the LLM searches reach (src/spans.ts). */
@@ -719,6 +751,7 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
   const unexpanded = withholdExpansion(store.internal as unknown as ExpandingStore);
   // Before the spans, so the vector stage they time is the index's.
   const vectors = vectorIndexIfAsked(options, dbPath, store.internal);
+  const keyword = ftsPoolIfAsked(options, dbPath, store.internal);
   spansIfAsked(options, store.internal, internal.llm);
   const ignoreStatement = db.prepare(`SELECT ignore_patterns AS patterns FROM store_collections WHERE name = ?`);
 
@@ -824,11 +857,13 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
     // A scan still running stops at its next document, or is cut off: see ScanThreads.close.
     await scans.close(SCAN_CLOSE_GRACE_MS);
     await vectors.close();
+    await keyword.close();
     wired?.close();
     // store.close() disposes the SDK's own instance, which is also the fallback.
     await store.close();
   },
   vectorIndexReady: vectors.ready,
+  ftsThreadsReady: keyword.ready,
   llm: {
     mode: llmOptions.mode,
     rerankTransport: remote ? remote.transportName : "in-process",
