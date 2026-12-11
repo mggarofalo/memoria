@@ -3,10 +3,10 @@ import { homedir } from "node:os";
 import { buildApp, warmup, type App } from "./app.ts";
 import { probeRipgrep, spawnRipgrep } from "./ripgrep.ts";
 import { DeadLetterBook } from "./dead-letters.ts";
-import { isLoopbackHost, loadConfig, type SidecarConfig } from "./config.ts";
+import { isLoopbackHost, llmOptionsFrom, loadConfig, type SidecarConfig } from "./config.ts";
 import { openJobStore, retryJobStore, queueDbPathFor, type SqliteJobStore } from "./queue-store.ts";
 import { shutDown } from "./shutdown.ts";
-import { openBackend, type LlmOptions } from "./store.ts";
+import { openBackend } from "./store.ts";
 
 /** Past the drain, what the rest of shutdown may take before it gives up: see `shutDown`. */
 const SHUTDOWN_BACKSTOP_MS = 3_000;
@@ -31,22 +31,6 @@ function logExposure(app: App, config: SidecarConfig): void {
   if (!isLoopbackHost(config.host)) {
     app.log.info({ host: config.host }, "binding a routable address; bearer auth is enforced on every route except /health and /openapi.json");
   }
-}
-
-function llmOptionsFrom(config: SidecarConfig): LlmOptions {
-  if (config.llm.mode === "local") return { mode: "local" };
-  return {
-    mode: "remote",
-    workers: config.llm.workers,
-    embedDimensions: config.llm.embedDimensions,
-    fallback: config.llm.fallback,
-    statusPollMs: config.llm.pollMs,
-    embedBatchBytes: config.llm.embedBatchBytes,
-    embedConcurrency: config.llm.embedConcurrency,
-    interactiveReserve: config.llm.interactiveReserve,
-    rerankTimeoutMs: config.llm.rerankTimeoutMs,
-    searchDeadlineMs: config.llm.searchDeadlineMs,
-  };
 }
 
 /** The queue file's set-asides, or a book in memory while that file is not ours. */

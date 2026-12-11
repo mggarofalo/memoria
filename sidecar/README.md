@@ -295,6 +295,7 @@ MEMORIA_QMD_INTEGRATION=1 npm run test:integration   # real SDK on a temp fixtur
 MEMORIA_QMD_INTEGRATION=1 npm run test:integration:coverage   # the same, with its line gate (.c8rc.integration.json)
 MEMORIA_QMD_WORKER_URL=... npm run test:live         # sanity checks against a real worker
 MEMORIA_QMD_WORKER_URL=... npm run bench:parity -- --db <index>   # in-process versus worker
+MEMORIA_QMD_LLM=remote MEMORIA_QMD_WORKER_URL=... npm run bench:latency -- --db <copy of index>   # p50/p95 per search stage
 npm run dev               # node src/main.ts against the local index
 ```
 
@@ -324,7 +325,8 @@ Layout:
 | `src/grep-route.ts`, `src/grep.ts`, `src/grep-select.ts`, `src/grep-output.ts`, `src/ripgrep.ts` | `POST /grep`: the route, one run in batches with its limits and stale check, the files the index selects, the bounded reader of rg's output, and the `rg` process with its flags and startup check. |
 | `src/multi-get.ts` | Splits a multi-get into the separate calls QMD can read, and merges the results. |
 | `src/llm/` | Remote mode: `RemoteLlm`, the worker pool, the embedding farm, response validation and the rerank transport. Loaded only when `MEMORIA_QMD_LLM=remote`. |
-| `bench/` | The parity benchmark and its query set. |
+| `bench/` | The parity and latency benchmarks and their query set. |
+| `src/spans.ts` | Stage timing for the latency benchmark. Off unless `openBackend` is asked for it. |
 | `test/fake-backend.ts` | In-memory backend used by unit tests and OpenAPI generation. |
 | `test/mock-worker.ts` | Scripted worker over real HTTP. |
 

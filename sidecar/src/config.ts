@@ -8,6 +8,7 @@ import type { Capability, PoolWorkerConfig, WorkerAvailability } from "./llm/typ
  * from a file named by `<NAME>_FILE`, which is what the installed service uses.
  */
 import { resolveSecret } from "./secret-file.ts";
+import type { LlmOptions } from "./store.ts";
 
 export interface SidecarConfig {
   /** Interface to bind. Loopback by default; set a LAN address to serve Memoria.Api. */
@@ -463,5 +464,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SidecarConfig 
     shutdownDrainMs: readInt(env.MEMORIA_QMD_SHUTDOWN_DRAIN_MS, 10_000, "MEMORIA_QMD_SHUTDOWN_DRAIN_MS", 0, 600_000),
     llm: loadLlmConfig(env, secret),
     queueDbPath: trimmed(env.MEMORIA_QMD_QUEUE_DB_PATH),
+  };
+}
+
+/** The backend's model options from the service's configuration. */
+export function llmOptionsFrom(config: SidecarConfig): LlmOptions {
+  if (config.llm.mode === "local") return { mode: "local" };
+  return {
+    mode: "remote",
+    workers: config.llm.workers,
+    embedDimensions: config.llm.embedDimensions,
+    fallback: config.llm.fallback,
+    statusPollMs: config.llm.pollMs,
+    embedBatchBytes: config.llm.embedBatchBytes,
+    embedConcurrency: config.llm.embedConcurrency,
+    interactiveReserve: config.llm.interactiveReserve,
+    rerankTimeoutMs: config.llm.rerankTimeoutMs,
+    searchDeadlineMs: config.llm.searchDeadlineMs,
   };
 }
