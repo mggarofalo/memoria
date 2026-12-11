@@ -139,3 +139,15 @@ test("collection scopes are read as QMD reads them", async () => {
   assert.equal(scopedNames([" "]), undefined);
   assert.equal(scopedNames([]), undefined);
 });
+
+test("candidate similarities come back per hash, with each chunk's offset and the feedback", () => {
+  const { search } = fixture([["c", "a.md", "ha", 1]], [["ha", 1, 0.5], ["ha", 0, 0], ["hb", 0, 1, false]]);
+  const [a, b, none] = search.candidateSims(QUERY, ["ha", "hb", "zz"]);
+  assert.deepEqual(a!.chunks.map((c) => c.pos), [0, 100]);
+  assert.ok(Math.abs(a!.chunks[0]!.sim - 1) < 1e-6 && a!.chunks[1]!.sim < a!.chunks[0]!.sim);
+  assert.deepEqual(b!.chunks.map((c) => c.pos), [0]);
+  assert.deepEqual(none!.chunks, []);
+  assert.deepEqual(none!.feedback, { prf3: 0, prf3n: 0, prfs5: 0, cent: 0 });
+  // A chunk at the query scores about 1 against the query moved toward itself.
+  assert.ok(a!.feedback.prf3 > 0.9 && a!.feedback.prf3 <= 1 + 1e-6);
+});

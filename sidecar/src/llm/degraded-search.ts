@@ -30,7 +30,7 @@ function withoutRerank(options: BackendSearchOptions, reasons: Set<DegradedReaso
   return { ...options, rerank: false, minScore: 0 };
 }
 
-function plan(remote: RemoteLlm, validators: QueryValidators, options: BackendSearchOptions, reasons: Set<DegradedReason>): BackendSearchOptions {
+function plan(remote: RemoteLlm, validators: QueryValidators, options: BackendSearchOptions, reasons: Set<DegradedReason>, rerankNeedsWorker: boolean): BackendSearchOptions {
   let attempt = options;
   // An unexpanded query needs no expansion model, so it goes without nothing and stays as it is.
   if (options.query !== undefined && options.expand !== false && !remote.canServe("generate")) {
@@ -38,7 +38,7 @@ function plan(remote: RemoteLlm, validators: QueryValidators, options: BackendSe
     const { query, ...rest } = options;
     attempt = { ...rest, queries: plainQueries(validators, query) };
   }
-  return options.rerank && !remote.canServe("rerank") ? withoutRerank(attempt, reasons) : attempt;
+  return options.rerank && rerankNeedsWorker && !remote.canServe("rerank") ? withoutRerank(attempt, reasons) : attempt;
 }
 
 /**
@@ -46,11 +46,12 @@ function plan(remote: RemoteLlm, validators: QueryValidators, options: BackendSe
  * that needs it is skipped rather than faked: the SDK caches any score or expansion
  * it receives, so a placeholder would outlive the outage. Skipping means nothing
  * reaches `llm_cache`, and a rerank that fails mid-search throws before the SDK
- * writes anything.
+ * writes anything. A rerank the learned ranker answers alone (src/ranker/learned.ts) needs no
+ * rerank worker, so `rerankNeedsWorker` false lets it run when none is up.
  */
-export function searchDegradable(remote: RemoteLlm, validators: QueryValidators, run: (options: BackendSearchOptions) => Promise<SearchHit[]>, options: BackendSearchOptions): Promise<SearchOutcome> {
+export function searchDegradable(remote: RemoteLlm, validators: QueryValidators, run: (options: BackendSearchOptions) => Promise<SearchHit[]>, options: BackendSearchOptions, rerankNeedsWorker = true): Promise<SearchOutcome> {
   return remote.track(async (reasons) => {
-    const attempt = plan(remote, validators, options, reasons);
+    const attempt = plan(remote, validators, options, reasons, rerankNeedsWorker);
     const hits = await runAttempt(run, attempt, reasons);
     return { hits, degradedReasons: [...reasons] };
   });

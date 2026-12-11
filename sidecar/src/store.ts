@@ -19,6 +19,7 @@ import type { ContextOf } from "./vector-search.ts";
 import type { TableDb } from "./vector-table.ts";
 import { withShortBusyTimeout } from "./sqlite-busy.ts";
 import { WriteGate, yieldToMainWrites } from "./write-gate.ts";
+import { installLearnedRanker, type LearnedRanker, type RankingStore } from "./ranker/learned.ts";
 import type { DeadLetter, DegradedReason, EmbeddingResult, LlmCallSink, LlmHealth, LlmSurface, PoolLoad, PoolWorkerConfig, Queryable, RerankDocument, RerankResult, WorkerView } from "./llm/types.ts";
 import type { SdkDb, SdkHandles, WiredRemote } from "./llm/wire.ts";
 
@@ -51,6 +52,8 @@ export interface BackendSearchOptions {
   candidateLimit?: number;
   minScore: number;
   rerank: boolean;
+  /** Ask QMD for each hit's score trace (lists, ranks, backend scores). */
+  explain?: boolean;
 }
 
 export interface SearchHit {
@@ -65,6 +68,8 @@ export interface SearchHit {
   score: number;
   context: string | null;
   docid: string;
+  /** QMD's score trace, present only when the search asked for `explain`. */
+  explain?: unknown;
 }
 
 export interface DocumentInfo {
@@ -252,6 +257,17 @@ export interface OpenBackendOptions {
   onVectorIndexReady?: (info: { rows: number; bytes: number; ms: number }) => void;
   /** Answer keyword searches on this many threads of their own (src/fts-pool.ts). None unless asked. */
   ftsThreads?: number;
+  /**
+   * What orders a reranked search's candidates: `model`, the cross-encoder; `learned`, the
+   * learned ranker (src/ranker/learned.ts), with the model ordering only its top `shortlist`.
+   * `learned` needs the vector index.
+   */
+  ranker?: RankerOptions;
+}
+
+export interface RankerOptions {
+  mode: "model" | "learned";
+  shortlist: number;
 }
 
 /** Direct access to the model path, bypassing `llm_cache`. For the parity benchmark. */
@@ -685,10 +701,25 @@ export async function openVectorReader(dbPath: string): Promise<{ db: TableDb; c
   return { db, contextOf: storeModule.getContextForFile };
 }
 
+/** The learned ranker, when asked for and the vector index is on to give it chunk similarities. */
+function learnedRankerIfAsked(options: OpenBackendOptions, storeInternal: unknown, vectors: VectorIndex): LearnedRanker | undefined {
+  if (options.ranker?.mode !== "learned") return undefined;
+  if ((options.vectorIndex ?? "off") === "off") throw new Error("The learned ranker needs the vector index: set MEMORIA_QMD_VECTOR_INDEX to stock or exact");
+  return installLearnedRanker(storeInternal as RankingStore, vectors, {
+    shortlist: options.ranker.shortlist,
+    ...(options.onLlmWarning ? { onFallback: (reason: string) => options.onLlmWarning!(`learned ranker fell back to the reranker model: ${reason}`) } : {}),
+  });
+}
+
+/** Only a plain unexpanded query: the search the learned ranker was trained and measured on. */
+function learnedApplies(o: BackendSearchOptions): boolean {
+  return o.rerank && o.query !== undefined && o.expand === false;
+}
+
 /** The in-memory vector index, when asked for. Its warnings are an operator's to read. */
 function vectorIndexIfAsked(options: OpenBackendOptions, dbPath: string, storeInternal: unknown): VectorIndex {
   const mode = options.vectorIndex ?? "off";
-  if (mode === "off") return { ready: Promise.resolve(false), close: async () => {} };
+  if (mode === "off") return { ready: Promise.resolve(false), candidateSims: async () => undefined, close: async () => {} };
   return installVectorIndex(storeInternal as VectorSearchingStore, dbPath, mode, {
     ...(options.onVectorIndexReady ? { onReady: options.onVectorIndexReady } : {}),
     ...(options.onLlmWarning ? { onWarning: options.onLlmWarning } : {}),
@@ -752,6 +783,8 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
   // Before the spans, so the vector stage they time is the index's.
   const vectors = vectorIndexIfAsked(options, dbPath, store.internal);
   const keyword = ftsPoolIfAsked(options, dbPath, store.internal);
+  // After the index and keyword threads, so the lists it records are theirs.
+  const learned = learnedRankerIfAsked(options, store.internal, vectors);
   spansIfAsked(options, store.internal, internal.llm);
   const ignoreStatement = db.prepare(`SELECT ignore_patterns AS patterns FROM store_collections WHERE name = ?`);
 
@@ -765,8 +798,10 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
       limit: o.limit,
       minScore: o.minScore,
       rerank: o.rerank,
+      ...(o.explain ? { explain: true } : {}),
     });
-    const results = o.expand === false && o.query !== undefined ? await unexpanded.run(true, search) : await search();
+    const ranked = learned && learnedApplies(o) ? () => learned.run(search) : search;
+    const results = o.expand === false && o.query !== undefined ? await unexpanded.run(true, ranked) : await ranked();
     return results.map((r) => ({
       file: r.file,
       displayPath: r.displayPath,
@@ -777,12 +812,14 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
       score: r.score,
       context: r.context,
       docid: r.docid,
+      ...(r.explain ? { explain: r.explain } : {}),
     }));
   };
 
   /** Whatever else happened, an index holding no vectors means vector search gave nothing. */
   const searchDetailed = async (o: BackendSearchOptions): Promise<SearchOutcome> => {
-    const outcome = wired ? await wired.search(runSearch, o) : { hits: await runSearch(o), degradedReasons: [] };
+    const rerankNeedsWorker = !(learned && learnedApplies(o) && options.ranker?.shortlist === 0);
+    const outcome = wired ? await wired.search(runSearch, o, rerankNeedsWorker) : { hits: await runSearch(o), degradedReasons: [] };
     if (!wantsVectors(o) || outcome.degradedReasons.includes("no_vectors") || holdsVectors(db)) return outcome;
     return { hits: outcome.hits, degradedReasons: [...outcome.degradedReasons, "no_vectors"] };
   };
@@ -856,6 +893,7 @@ export async function openBackend(options: OpenBackendOptions): Promise<OpenedBa
   close: async () => {
     // A scan still running stops at its next document, or is cut off: see ScanThreads.close.
     await scans.close(SCAN_CLOSE_GRACE_MS);
+    learned?.close();
     await vectors.close();
     await keyword.close();
     wired?.close();

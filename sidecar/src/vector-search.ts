@@ -1,5 +1,6 @@
 import { hashOf, seqOf, VectorTable, type TableDb } from "./vector-table.ts";
 import { mergeByScore, nearest } from "./vector-select.ts";
+import { feedback, type Feedback } from "./ranker/feedback.ts";
 
 /**
  * QMD 2.8.3's `searchVec`, answered from an in-memory table (src/vector-table.ts) instead of
@@ -13,6 +14,19 @@ import { mergeByScore, nearest } from "./vector-select.ts";
  *   collection's chunks are outranked in the global list by other collections' chunks.
  */
 export type VectorSearchMode = "stock" | "exact";
+
+/** One stored chunk of a document: where it starts in the body, and how close it is to the query. */
+export interface ChunkSim {
+  pos: number;
+  sim: number;
+}
+
+/** What the learned ranker reads from a candidate's stored vectors. */
+export interface CandidateSims {
+  /** Each stored chunk, in order. */
+  chunks: ChunkSim[];
+  feedback: Feedback;
+}
 
 /** One hit, field for field as QMD's `searchVec` builds it. */
 export interface VectorHit {
@@ -88,6 +102,18 @@ export class VectorSearch {
       hashes.set(row.hash, (hashes.get(row.hash) ?? 0) + 1);
     }
     this.holdings = holdings;
+  }
+
+  /**
+   * For each content hash, in the candidates' fused order: its stored chunks' start offsets
+   * and cosine similarity to `embedding`, and its feedback similarities (src/ranker/feedback.ts).
+   */
+  candidateSims(embedding: ArrayLike<number>, hashes: readonly string[]): CandidateSims[] {
+    const fed = feedback(embedding, hashes.map((hash) => this.table.unitRows(hash).map((r) => r.vector)));
+    return hashes.map((hash, i) => ({
+      chunks: this.table.similarities(embedding, hash).map(({ seq, sim }) => ({ pos: (this.chunkOf.get(hash, seq) as { pos: number } | undefined)?.pos ?? 0, sim })),
+      feedback: fed[i]!,
+    }));
   }
 
   search(embedding: ArrayLike<number>, limit: number, collections: readonly string[] | undefined, mode: VectorSearchMode): VectorHit[] {

@@ -8,7 +8,7 @@ import type { Capability, PoolWorkerConfig, WorkerAvailability } from "./llm/typ
  * from a file named by `<NAME>_FILE`, which is what the installed service uses.
  */
 import { resolveSecret } from "./secret-file.ts";
-import type { LlmOptions } from "./store.ts";
+import type { LlmOptions, RankerOptions } from "./store.ts";
 import type { VectorIndexMode } from "./vector-index.ts";
 
 export interface SidecarConfig {
@@ -46,6 +46,11 @@ export interface SidecarConfig {
    * main thread; `exact`, each collection's true nearest files; `off`, QMD's sqlite-vec scan.
    */
   vectorIndex: VectorIndexMode;
+  /**
+   * What orders reranked searches (src/ranker/learned.ts): `model`, the cross-encoder, or
+   * `learned`, the learned ranker with the model ordering only its top `shortlist` (0: never).
+   */
+  ranker: RankerOptions;
   /** Greps running at once, behind a gate of their own. Each runs one `rg` on one thread. */
   grepConcurrency: number;
   /** Greps that may wait for a turn. Past that, or `grepMaxWaitMs`, a 503. */
@@ -369,6 +374,13 @@ function loadWorkers(env: NodeJS.ProcessEnv, file: ConfigFile): PoolWorkerConfig
   return [{ name: url.host, url: raw, token, capabilities: [...CAPABILITIES], priority: 100, maxConcurrent: 4 }];
 }
 
+function readRanker(env: NodeJS.ProcessEnv, vectorIndex: VectorIndexMode): RankerOptions {
+  const mode = trimmed(env.MEMORIA_QMD_RANKER)?.toLowerCase() ?? "model";
+  if (mode !== "model" && mode !== "learned") throw new Error(`MEMORIA_QMD_RANKER must be model or learned, got "${env.MEMORIA_QMD_RANKER}"`);
+  if (mode === "learned" && vectorIndex === "off") throw new Error("MEMORIA_QMD_RANKER=learned needs the vector index: MEMORIA_QMD_VECTOR_INDEX must not be off");
+  return { mode, shortlist: readInt(env.MEMORIA_QMD_RANKER_SHORTLIST, 10, "MEMORIA_QMD_RANKER_SHORTLIST", 0, 40) };
+}
+
 function readVectorIndexMode(raw: string | undefined): VectorIndexMode {
   const mode = trimmed(raw)?.toLowerCase() ?? "stock";
   if (mode === "off" || mode === "stock" || mode === "exact") return mode;
@@ -466,6 +478,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SidecarConfig 
     grepMaxFileBytes: readInt(env.MEMORIA_QMD_GREP_MAX_FILE_BYTES, 32 * 1_048_576, "MEMORIA_QMD_GREP_MAX_FILE_BYTES", 1024, 256 * 1_048_576),
     keepWarm: readBool(env.MEMORIA_QMD_KEEP_WARM, true),
     vectorIndex: readVectorIndexMode(env.MEMORIA_QMD_VECTOR_INDEX),
+    ranker: readRanker(env, readVectorIndexMode(env.MEMORIA_QMD_VECTOR_INDEX)),
     warmup: readBool(env.MEMORIA_QMD_WARMUP, true),
     logLevel: trimmed(env.MEMORIA_QMD_LOG_LEVEL) ?? "info",
     searchMaxLimit: readInt(env.MEMORIA_QMD_SEARCH_MAX_LIMIT, 100, "MEMORIA_QMD_SEARCH_MAX_LIMIT", 1, 1000),

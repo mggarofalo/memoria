@@ -26,7 +26,10 @@ export interface VectorWorkerData {
   mode: VectorSearchMode;
 }
 
-export type VectorWorkerRequest = { id: number; embedding: number[]; limit: number; collections: string[] | undefined };
+export type VectorWorkerRequest =
+  | { id: number; embedding: number[]; limit: number; collections: string[] | undefined }
+  /** What the learned ranker reads from these content hashes' vectors (src/vector-search.ts `candidateSims`). */
+  | { id: number; embedding: number[]; hashes: string[] };
 
 export type VectorWorkerMessage =
   | { type: "ready"; rows: number; bytes: number; ms: number }
@@ -152,7 +155,9 @@ class VectorIndexThread {
     const started = performance.now();
     const hits = this.snapshot(() => {
       this.refresh();
-      return this.search ? this.search.search(request.embedding, request.limit, request.collections, this.mode) : [];
+      if (!this.search) return [];
+      if ("hashes" in request) return this.search.candidateSims(request.embedding, request.hashes);
+      return this.search.search(request.embedding, request.limit, request.collections, this.mode);
     });
     this.post({ type: "result", id: request.id, hits, ms: performance.now() - started });
   }

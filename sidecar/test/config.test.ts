@@ -152,6 +152,14 @@ test("the vector index mode defaults to stock and accepts only its three values"
   assert.throws(() => loadConfig({ MEMORIA_QMD_VECTOR_INDEX: "fast" }), /off, stock or exact/);
 });
 
+test("the ranker is the model unless asked, and learned needs the vector index", () => {
+  assert.deepEqual(loadConfig({}).ranker, { mode: "model", shortlist: 10 });
+  assert.deepEqual(loadConfig({ MEMORIA_QMD_RANKER: " Learned ", MEMORIA_QMD_RANKER_SHORTLIST: "0" }).ranker, { mode: "learned", shortlist: 0 });
+  assert.throws(() => loadConfig({ MEMORIA_QMD_RANKER: "fast" }), /model or learned/);
+  assert.throws(() => loadConfig({ MEMORIA_QMD_RANKER: "learned", MEMORIA_QMD_VECTOR_INDEX: "off" }), /needs the vector index/);
+  assert.throws(() => loadConfig({ MEMORIA_QMD_RANKER_SHORTLIST: "41" }), /MEMORIA_QMD_RANKER_SHORTLIST/);
+});
+
 // --- the config file ------------------------------------------------------------
 
 async function configFile(content: unknown): Promise<string> {

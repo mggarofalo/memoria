@@ -640,3 +640,55 @@ test("config selects local by default and validates remote settings only in remo
   assert.deepEqual(loadConfig({}).llm, { mode: "local" });
   assert.deepEqual(loadConfig({ MEMORIA_QMD_WORKER_URL: "not a url", MEMORIA_QMD_WORKER_TOKEN: "x" }).llm, { mode: "local" });
 });
+
+async function openLearned(shortlist: number, capabilities: ("embed" | "rerank" | "generate")[]): Promise<Remote & { warnings: string[] }> {
+  const { dbPath } = await fixtureIndex();
+  // The vector index needs a dimension that is a multiple of 16.
+  const worker = await new MockWorker(16).start();
+  const warnings: string[] = [];
+  const backend = await openBackend({
+    dbPath,
+    keepWarm: true,
+    vectorIndex: "stock",
+    ranker: { mode: "learned", shortlist },
+    onLlmWarning: (m) => warnings.push(m),
+    llm: { mode: "remote", workers: [{ name: "only", url: worker.url, token: WORKER_TOKEN, capabilities, priority: 1, maxConcurrent: 4 }], embedDimensions: 16, fallback: false, statusPollMs: 0, breaker: { threshold: 1000 } },
+  });
+  return { backend, worker, calls: [], logs: [], dbPath, warnings, done: async () => { await backend.close(); await worker.stop(); } };
+}
+
+test("the learned ranker orders a reranked search without the model, even with no rerank worker", { skip }, async () => {
+  const remote = await openLearned(0, ["embed"]);
+  try {
+    await remote.backend.embed({ force: false });
+    assert.equal(await remote.backend.vectorIndexReady, true);
+    const out = await remote.backend.searchDetailed({ query: "AuthenticationHandler API key", expand: false, collections: ["sessions"], limit: 5, minScore: 0, rerank: true });
+    assert.deepEqual(out.degradedReasons, []);
+    assert.equal(out.hits.length, 2);
+    for (const hit of out.hits) assert.ok(hit.score >= 0 && hit.score <= 1);
+    assert.equal(remote.worker.count("/v1/rerank"), 0);
+    assert.deepEqual(remote.warnings.filter((w) => w.includes("learned ranker")), []);
+  } finally {
+    await remote.done();
+  }
+});
+
+test("with a shortlist, the learned ranker sends only its top candidates to the model", { skip }, async () => {
+  const remote = await openLearned(1, ["embed", "rerank"]);
+  try {
+    await remote.backend.embed({ force: false });
+    await remote.backend.vectorIndexReady;
+    const out = await remote.backend.searchDetailed({ query: "AuthenticationHandler API key", expand: false, collections: ["sessions"], limit: 5, minScore: 0, rerank: true });
+    assert.deepEqual(out.degradedReasons, []);
+    assert.equal(out.hits.length, 2);
+    const reranks = remote.worker.requests.filter((r) => r.path === "/v1/rerank");
+    assert.equal(reranks.length, 1);
+    assert.equal(reranks[0]!.body.documents.length, 1);
+    assert.ok(out.hits[0]!.score >= 0.5 && out.hits[1]!.score < 0.5);
+    // An expanded or unreranked search is not the learned ranker's: it leaves those alone.
+    await remote.backend.searchDetailed({ query: "AuthenticationHandler API key", expand: false, collections: ["sessions"], limit: 5, minScore: 0, rerank: false });
+    assert.equal(remote.worker.count("/v1/rerank"), 1);
+  } finally {
+    await remote.done();
+  }
+});
