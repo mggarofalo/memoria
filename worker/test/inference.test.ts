@@ -70,7 +70,7 @@ test("a malformed embedding response is refused, and a gap is not filled in", as
 
 test("a rerank probability must be a number from 0 to 1, inclusive", async () => {
   const score = (value: unknown) =>
-    new QmdTokensRerank(servers({ tokenize: { tokens: [1] }, completion: { completion_probabilities: [{ top_probs: [{ id: 1, prob: value }] }] } }).servers).score("q", ["d"]);
+    new QmdTokensRerank(servers({ tokenize: { tokens: [1] }, completion: { completion_probabilities: [{ top_probs: [{ id: 1, prob: value }] }] } }).servers).score([1], [[1]]);
   assert.deepEqual(await score(0), [0]);
   assert.deepEqual(await score(1), [0.5]);
   for (const value of [-0.001, 1.001, "0.5", null, undefined]) {
