@@ -701,7 +701,6 @@ export async function openVectorReader(dbPath: string): Promise<{ db: TableDb; c
   return { db, contextOf: storeModule.getContextForFile };
 }
 
-/** The in-memory vector index, when asked for. Its warnings are an operator's to read. */
 /** The learned ranker, when asked for and the vector index is on to give it chunk similarities. */
 function learnedRankerIfAsked(options: OpenBackendOptions, storeInternal: unknown, vectors: VectorIndex): LearnedRanker | undefined {
   if (options.ranker?.mode !== "learned") return undefined;
@@ -717,6 +716,7 @@ function learnedApplies(o: BackendSearchOptions): boolean {
   return o.rerank && o.query !== undefined && o.expand === false;
 }
 
+/** The in-memory vector index, when asked for. Its warnings are an operator's to read. */
 function vectorIndexIfAsked(options: OpenBackendOptions, dbPath: string, storeInternal: unknown): VectorIndex {
   const mode = options.vectorIndex ?? "off";
   if (mode === "off") return { ready: Promise.resolve(false), candidateSims: async () => undefined, close: async () => {} };

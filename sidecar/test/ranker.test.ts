@@ -152,11 +152,13 @@ function fakeStore() {
   return { store, calls };
 }
 
-const chunkSource = (answer: "ok" | "none" = "ok") => ({
+const chunkSource = (answer: "ok" | "none" | "empty" = "ok") => ({
   candidateSims: async (_embedding: number[], hashes: string[]) =>
     answer === "none"
       ? undefined
-      : hashes.map((h, i) => {
+      : answer === "empty"
+        ? []
+        : hashes.map((h, i) => {
           const sim = 0.5 + i / 100 + (h === "h3" ? 0.3 : 0);
           return { chunks: [{ pos: 0, sim }], feedback: { prf3: sim, prf3n: sim, prfs5: sim, cent: sim } };
         }),
@@ -200,7 +202,7 @@ test("with a shortlist the model orders only the learned top K, above the rest",
 });
 
 test("a search missing what the ranker needs falls back to the model, and says why", async () => {
-  for (const [name, source, embed] of [["no index", chunkSource("none"), true], ["no embedding", chunkSource(), false]] as const) {
+  for (const [name, source, embed] of [["no index", chunkSource("none"), true], ["an index with no vectors", chunkSource("empty"), true], ["no embedding", chunkSource(), false]] as const) {
     const { store, calls } = fakeStore();
     const reasons: string[] = [];
     const ranker = installLearnedRanker(store, source, { shortlist: 0, onFallback: (r) => reasons.push(r) });

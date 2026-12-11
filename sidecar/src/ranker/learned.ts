@@ -111,7 +111,8 @@ async function candidatesOf(capture: Capture, query: string, documents: readonly
   const found = documents.map((d) => hits.get(d.file));
   if (found.some((h) => h === undefined)) return "a candidate came from no recorded list";
   const sims = await chunks.candidateSims(capture.embedding, found.map((h) => h!.hash));
-  if (!sims) return "the vector index is not ready";
+  // An index with no vectors yet answers with none: that is not ready either.
+  if (!sims || sims.length !== found.length) return "the vector index is not ready";
   const fused = fusion(capture.lists, query);
   const fts = placesIn(capture.lists, "fts", query);
   const vec = placesIn(capture.lists, "vec", query);
@@ -173,7 +174,7 @@ export function installLearnedRanker(store: RankingStore, chunks: ChunkSource, o
     record(capture, { source: "vec", query }, hits);
     return hits;
   };
-  // The current `rerank`, looked up per call: whatever is installed under this wrap still answers.
+  // The `rerank` this wrap replaced, bound to the store: the model's own order.
   const modelRerank = (): Rerank => rerank.bind(store);
   store.rerank = async (query, documents, rerankModel, intent) => {
     const capture = scope.getStore();
