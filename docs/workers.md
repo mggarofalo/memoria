@@ -456,6 +456,18 @@ Across-sides agreement now sits between the two within-side figures, so the remo
 
 **The bearer token stays in one header.** Error messages are built from fixed text and validated codes, never from a response body or a caught error's message, because they reach job records and `/ready`. Per-call log lines hold only worker host and port, operation, batch size, duration, status and an error code. On the worker, neither the token nor any other `MEMORIA_` or `LLAMA_` variable passes to llama-server's environment, whatever the case of its name.
 
+## The latency benchmark
+
+`sidecar/bench/latency.ts` times each stage of a search on a real index and worker: FTS, query embedding, vector search, fusion and query-time chunking, rerank (and the worker call inside it), context lookup and snippets. It opens the index as the service does, from the same environment variables, and searches as a default `memoria query` does: unexpanded, over the collections the service picks when a request names none. It runs three modes, `cold` (`llm_cache` emptied before each pass), `warm` (the cache filled first) and `norerank`, each at every `--concurrency`, and writes one JSON line per search and a p50/p95 summary per mode to `--out-dir`, tagged with the git commit. It writes to the index's `llm_cache`, so give it a copy.
+
+```bash
+cd sidecar
+MEMORIA_QMD_LLM=remote MEMORIA_QMD_WORKER_URL=http://<worker>:8383 MEMORIA_QMD_WORKER_TOKEN=... \
+  npm run bench:latency -- --db /path/to/copy/index.sqlite --concurrency 1,4 --reps 3
+```
+
+The stages come from `sidecar/src/spans.ts`, which wraps the calls QMD's `hybridQuery` makes through its store. Two stages are not separate: body loading happens inside the FTS and vector queries, and chunking calls a function no wrap reaches, so it is timed as the gap between retrieval and rerank (`fuseChunk`). To split a rerank into tokenizing and scoring, run `bench/llama-tap.ts` in front of the worker's rerank `llama-server`, point the worker's `MEMORIA_WORKER_RERANK_URL` at it, and pass `--tap-log`.
+
 ## The parity benchmark
 
 `sidecar/bench/` holds a fixed set of 24 queries across both collections, each with an intent. It needs a real worker and the models on the machine that runs it, and it works on temporary copies of the index:

@@ -16,6 +16,7 @@ import { buildApp, warmup } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import type { LlmCallLog } from "../src/llm/types.ts";
 import { queueDbPathFor, SqliteJobStore } from "../src/queue-store.ts";
+import { stageTimes, traced } from "../src/spans.ts";
 import { openBackend, type OpenedBackend } from "../src/store.ts";
 import { authHeaders, tempDir, testConfig } from "./helpers.ts";
 import { EMBED_FILE, MockWorker, WORKER_TOKEN } from "./mock-worker.ts";
@@ -75,7 +76,7 @@ interface Remote {
   done(): Promise<void>;
 }
 
-async function openRemote(): Promise<Remote> {
+async function openRemote(spans = false): Promise<Remote> {
   const { dbPath } = await fixtureIndex();
   const worker = await new MockWorker(8).start();
   const calls: LlmCallLog[] = [];
@@ -89,6 +90,7 @@ async function openRemote(): Promise<Remote> {
       logs.push(JSON.stringify(e));
     },
     onLlmDegraded: (e) => logs.push(JSON.stringify(e)),
+    spans,
   });
   return {
     backend,
@@ -102,6 +104,31 @@ async function openRemote(): Promise<Remote> {
     },
   };
 }
+
+test("with spans on, a traced search records each stage and returns what an untimed search does", { skip }, async () => {
+  const plain = await openRemote();
+  const timedRemote = await openRemote(true);
+  try {
+    await plain.backend.embed({ force: false });
+    await timedRemote.backend.embed({ force: false });
+    const search = (b: OpenedBackend, rerank: boolean) => b.searchDetailed({ query: "AuthenticationHandler API key", expand: false, collections: ["sessions"], limit: 5, minScore: 0, rerank });
+    for (const rerank of [true, false]) {
+      const untimed = await search(plain.backend, rerank);
+      const { value, trace } = await traced(() => search(timedRemote.backend, rerank));
+      assert.deepEqual(value, untimed);
+      const stages = stageTimes(trace);
+      const expected = rerank ? ["fts", "embed", "vector", "rerank", "rerankModel", "context"] : ["fts", "embed", "vector", "context"];
+      for (const stage of expected) assert.ok((stages[stage as keyof typeof stages] ?? -1) >= 0, `${stage} in ${JSON.stringify(stages)}`);
+      assert.equal(stages.rerank === undefined, !rerank);
+      assert.ok(trace.counters.ftsRows! >= 1);
+    }
+    // Outside a trace the timed backend still searches, and records nowhere.
+    assert.deepEqual(await search(timedRemote.backend, false), await search(plain.backend, false));
+  } finally {
+    await plain.done();
+    await timedRemote.done();
+  }
+});
 
 test("documents embed through the worker, including the chunker's tokenizer", { skip }, async () => {
   const r = await openRemote();
