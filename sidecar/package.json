@@ -41,6 +41,7 @@
   "overrides": {
     "@modelcontextprotocol/server": "2.4.0",
     "simple-git": "4.0.2",
+    "tar": "8.1.8",
     "zod": "4.6.7"
   },
   "allowScripts": {
