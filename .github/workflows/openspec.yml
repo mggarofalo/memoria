@@ -1,0 +1,29 @@
+name: OpenSpec
+
+# Fails when any spec or change has a strict-mode validation error or warning.
+# No path filter: a filtered workflow reports nothing on PRs it skips, which
+# would leave a required check pending.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: OpenSpec strict validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Turn off the CLI's telemetry and version check.
+      OPENSPEC_TELEMETRY: "0"
+      DO_NOT_TRACK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # Pinned to the version the specs were last checked with; bump deliberately.
+      - run: npx -y @fission-ai/openspec@2.2.0 validate --all --strict --no-interactive
