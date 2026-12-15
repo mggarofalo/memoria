@@ -32,6 +32,13 @@ ENV ASPNETCORE_URLS=http://0.0.0.0:8080 \
     DOTNET_EnableDiagnostics=0 \
     Memoria__Auth__DatabasePath=/data/control.db
 
+# The aspnet tag floats, and is rebuilt only when Microsoft republishes it, so it lags
+# Ubuntu's security fixes (glibc, for one). Take them here; the image scan in audit.yml
+# fails on any it can see. Its first layer, as it changes least often.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+ && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /app ./
 
 # The control database (API keys, audit log). A named volume mounted here takes
