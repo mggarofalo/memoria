@@ -40,9 +40,11 @@ ENV NODE_ENV=production \
     MEMORIA_QMD_LLM=remote \
     MEMORIA_QMD_LLM_FALLBACK=0
 
-# ripgrep for POST /grep: Debian's, so the image scan sees it. Its first layer, as it changes
-# least often.
+# ripgrep for POST /grep: Debian's, so the image scan sees it. The upgrade takes the Debian
+# security fixes the node tag lags behind (glibc, zlib and others), which the image scan in
+# audit.yml fails on. Its first layer, as it changes least often.
 RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && apt-get install -y --no-install-recommends ripgrep \
  && rm -rf /var/lib/apt/lists/*
 
