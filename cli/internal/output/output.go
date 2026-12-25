@@ -15,6 +15,7 @@ import (
 
 	"github.com/mggarofalo/memoria/cli/internal/api"
 	"github.com/mggarofalo/memoria/cli/internal/termsafe"
+	"github.com/oapi-codegen/nullable"
 )
 
 // Format selects how results are shown.
@@ -61,11 +62,9 @@ func row(cells ...any) string {
 	return strings.Join(parts, "\t")
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
+// deref is a nullable string's value, or "" when there is none.
+func deref(s nullable.Nullable[string]) string {
+	return s.GetOrEmpty()
 }
 
 func writeText(w io.Writer, b *strings.Builder) error {
@@ -176,11 +175,12 @@ func DocumentTable(w io.Writer, docs []api.Document) error {
 // was not requested.
 func DocumentMarkdown(w io.Writer, doc *api.Document) error {
 	var b strings.Builder
-	if doc.Body == nil {
+	body, ok := api.Value(doc.Body)
+	if !ok {
 		fmt.Fprintf(&b, "# %s\n\n%s, %d bytes, modified %s\n", inlineText(doc.Title), codeSpan(termsafe.Line(doc.File)), doc.BodyLength, inlineText(doc.ModifiedAt))
 		return writeText(w, &b)
 	}
-	b.WriteString(termsafe.Text(*doc.Body))
+	b.WriteString(termsafe.Text(body))
 	if !strings.HasSuffix(b.String(), "\n") {
 		b.WriteByte('\n')
 	}
@@ -219,10 +219,11 @@ func CollectionsMarkdown(w io.Writer, list *api.CollectionList) error {
 // needsEmbedding is the count of documents waiting for vectors. The server may leave it out, and a
 // pointer printed with %d is its address, so a missing count says so instead.
 func needsEmbedding(status *api.IndexStatus) string {
-	if status.NeedsEmbedding == nil {
+	count, ok := api.Value(status.NeedsEmbedding)
+	if !ok {
 		return "unknown"
 	}
-	return strconv.FormatInt(int64(*status.NeedsEmbedding), 10)
+	return strconv.FormatInt(int64(count), 10)
 }
 
 // StatusTable renders index status as a summary and a per-collection table.

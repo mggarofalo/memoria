@@ -21,7 +21,7 @@ func lastSync(listing *sources.Listing) string {
 	if listing.LastSync == nil {
 		return "never"
 	}
-	return optionalTime(listing.LastSync)
+	return timestamp(*listing.LastSync)
 }
 
 // SourcesTable renders the configured sources as a table.

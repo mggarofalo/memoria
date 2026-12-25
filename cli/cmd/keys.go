@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oapi-codegen/nullable"
 	"github.com/spf13/cobra"
 
 	"github.com/mggarofalo/memoria/cli/internal/api"
@@ -84,15 +85,18 @@ every collection, including any added later. An admin-only key needs neither.`,
 // flags to the request. An unset collection list stays null: the server reads an
 // empty list as a mistake, and only --all-collections asks for everything.
 func (o keysCreateOptions) build() (api.CreateApiKeyRequest, error) {
-	request := api.CreateApiKeyRequest{Label: &o.label, Scopes: &o.scopes, Collections: optionalList(o.collections)}
+	request := api.CreateApiKeyRequest{
+		Label:          send(o.label),
+		Scopes:         send(o.scopes),
+		Collections:    nullUnless(len(o.collections) > 0, o.collections),
+		AllCollections: nullUnless(o.allCollections, true),
+		ExpiresAt:      nullable.NewNullNullable[time.Time](),
+	}
 	if strings.TrimSpace(o.label) == "" || len(o.scopes) == 0 {
 		return request, apperr.New(apperr.KindUsage, "--label and at least one --scope are required")
 	}
 	if o.allCollections && len(o.collections) > 0 {
 		return request, apperr.New(apperr.KindUsage, "use --collection or --all-collections, not both")
-	}
-	if o.allCollections {
-		request.AllCollections = &o.allCollections
 	}
 	if o.expiresAt == "" {
 		return request, nil
@@ -101,7 +105,7 @@ func (o keysCreateOptions) build() (api.CreateApiKeyRequest, error) {
 	if err != nil {
 		return request, apperr.New(apperr.KindUsage, "--expires-at must be an RFC 3339 time, such as 2027-01-01T00:00:00Z")
 	}
-	request.ExpiresAt = &expires
+	request.ExpiresAt = send(expires)
 	return request, nil
 }
 

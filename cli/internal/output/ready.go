@@ -6,15 +6,16 @@ import (
 	"strings"
 
 	"github.com/mggarofalo/memoria/cli/internal/api"
+	"github.com/oapi-codegen/nullable"
 )
 
 func readinessLines(report *api.ReadinessReport, traceID string, esc Escape) []string {
 	lines := []string{"Status: " + esc(report.Status) + "."}
-	if report.Reason != nil {
-		lines = append(lines, "Reason: "+esc(*report.Reason))
+	if reason, ok := api.Value(report.Reason); ok {
+		lines = append(lines, "Reason: "+esc(reason))
 	}
-	if s := report.Sidecar; s != nil {
-		lines = append(lines, sidecarLines(s, esc)...)
+	if s, ok := api.Value(report.Sidecar); ok {
+		lines = append(lines, sidecarLines(&s, esc)...)
 	} else {
 		lines = append(lines, "No backend detail: that takes a key with the admin scope.")
 	}
@@ -27,21 +28,28 @@ func readinessLines(report *api.ReadinessReport, traceID string, esc Escape) []s
 func sidecarLines(s *api.SidecarReadiness, esc Escape) []string {
 	lines := []string{
 		fmt.Sprintf("Sidecar %s, up %ds. Index: %d documents, %d waiting to embed.", esc(s.Version), s.UptimeSeconds, s.Index.TotalDocuments, s.Index.NeedsEmbedding),
-		fmt.Sprintf("Jobs: %d pending, persistent: %s.", s.Jobs.Pending, yesNo(s.Jobs.Persistent == nil || *s.Jobs.Persistent)),
+		fmt.Sprintf("Jobs: %d pending, persistent: %s.", s.Jobs.Pending, yesNo(persistent(s.Jobs))),
 	}
-	if s.Jobs.Stuck != nil {
-		lines = append(lines, fmt.Sprintf("Stuck job, after %d attempts: %s", s.Jobs.Stuck.Attempts, esc(s.Jobs.Stuck.Reason)))
+	if stuck, ok := api.Value(s.Jobs.Stuck); ok {
+		lines = append(lines, fmt.Sprintf("Stuck job, after %d attempts: %s", stuck.Attempts, esc(stuck.Reason)))
 	}
 	return append(lines, llmLines(s.Llm, esc)...)
 }
 
-func llmLines(l *api.SidecarLlmInfo, esc Escape) []string {
-	if l == nil {
+// persistent reads a missing or null flag as true.
+func persistent(jobs api.SidecarJobsInfo) bool {
+	value, ok := api.Value(jobs.Persistent)
+	return !ok || value
+}
+
+func llmLines(field nullable.Nullable[api.SidecarLlmInfo], esc Escape) []string {
+	l, ok := api.Value(field)
+	if !ok {
 		return nil
 	}
 	lines := []string{fmt.Sprintf("Model work: %s mode, %d of %d workers up, unavailable: %s.", esc(l.Mode), l.WorkersUp, l.WorkersTotal, noneIfEmpty(l.Unavailable, esc))}
-	if l.DocumentsSetAside != nil && *l.DocumentsSetAside > 0 {
-		lines = append(lines, fmt.Sprintf("Documents set aside: %d.", *l.DocumentsSetAside))
+	if setAside, ok := api.Value(l.DocumentsSetAside); ok && setAside > 0 {
+		lines = append(lines, fmt.Sprintf("Documents set aside: %d.", setAside))
 	}
 	return lines
 }

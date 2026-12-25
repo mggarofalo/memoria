@@ -120,25 +120,20 @@ Whatever was found is still written first.`,
 
 func buildMultiGetRequest(cmd *cobra.Command, o *multiGetOptions, args []string) api.MultiGetRequest {
 	changed := cmd.Flags().Changed
-	request := api.MultiGetRequest{Ids: optionalList(args), Pattern: optionalString(o.pattern)}
-	if changed("max-bytes") {
-		request.MaxBytes = &o.maxBytes
+	return api.MultiGetRequest{
+		Ids:         nullUnless(len(args) > 0, args),
+		Pattern:     nullUnless(o.pattern != "", o.pattern),
+		MaxBytes:    nullUnless(changed("max-bytes"), o.maxBytes),
+		MaxLines:    nullUnless(changed("max-lines"), o.maxLines),
+		LineNumbers: nullUnless(o.lineNumbers, true),
+		IncludeBody: nullUnless(o.noBody, false),
 	}
-	if changed("max-lines") {
-		request.MaxLines = &o.maxLines
-	}
-	if o.lineNumbers {
-		request.LineNumbers = &o.lineNumbers
-	}
-	if o.noBody {
-		include := false
-		request.IncludeBody = &include
-	}
-	return request
 }
 
 func (a *app) multiGet(ctx context.Context, request api.MultiGetRequest) error {
-	if request.Ids == nil && request.Pattern == nil {
+	_, hasIds := api.Value(request.Ids)
+	_, hasPattern := api.Value(request.Pattern)
+	if !hasIds && !hasPattern {
 		return apperr.New(apperr.KindUsage, "multi-get needs document references, --pattern, or both")
 	}
 	s, err := a.connect()

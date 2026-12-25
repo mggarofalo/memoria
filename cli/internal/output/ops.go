@@ -88,17 +88,19 @@ func QueueLine(state *api.QueueState, _ Escape) string {
 }
 
 func jobCollections(job *api.JobInfo) string {
-	if job.Collections == nil {
+	collections, ok := api.Value(job.Collections)
+	if !ok {
 		return "all"
 	}
-	return strings.Join(*job.Collections, ",")
+	return strings.Join(collections, ",")
 }
 
 func attempts(job *api.JobInfo) string {
-	if job.Attempts == nil {
+	count, ok := api.Value(job.Attempts)
+	if !ok {
 		return "-"
 	}
-	return fmt.Sprint(*job.Attempts)
+	return fmt.Sprint(count)
 }
 
 func queueSummary(status *api.QueueStatus) []string {
@@ -150,8 +152,8 @@ func QueueMarkdown(w io.Writer, status *api.QueueStatus, limit int) error {
 	for i := range jobs {
 		job := &jobs[i]
 		fmt.Fprintf(&b, "- %s %s: %s", codeSpan(termsafe.Line(job.Id)), inlineText(job.State), inlineText(jobCollections(job)))
-		if job.Error != nil {
-			fmt.Fprintf(&b, " (%s)", inlineText(*job.Error))
+		if message, ok := api.Value(job.Error); ok {
+			fmt.Fprintf(&b, " (%s)", inlineText(message))
 		}
 		b.WriteString("\n")
 	}
