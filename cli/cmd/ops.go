@@ -431,10 +431,10 @@ func (a *app) reindex(ctx context.Context, o reindexOptions) error {
 	if o.noEmbed && o.force {
 		return apperr.New(apperr.KindUsage, "--force re-embeds, so it cannot go with --no-embed")
 	}
-	embed := !o.noEmbed
-	request := api.ReindexRequest{Collections: optionalList(o.collections), Embed: &embed}
-	if o.force {
-		request.Force = &o.force
+	request := api.ReindexRequest{
+		Collections: nullUnless(len(o.collections) > 0, o.collections),
+		Embed:       send(!o.noEmbed),
+		Force:       nullUnless(o.force, true),
 	}
 	s, err := a.connect()
 	if err != nil {

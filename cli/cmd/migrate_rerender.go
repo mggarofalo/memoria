@@ -612,7 +612,7 @@ func (r *pushRun) sessionHeld(c *pushCollection, id string) (*time.Time, bool) {
 	if !answered || answer == nil || answer.JSON200 == nil || answer.JSON200.State != migrate.StateComplete {
 		return nil, answered
 	}
-	return answer.JSON200.Updated, true
+	return api.Pointer(answer.JSON200.Updated), true
 }
 
 // sendTranscript waits out a write of this session that is still running, as push does, for up to the server's hold.

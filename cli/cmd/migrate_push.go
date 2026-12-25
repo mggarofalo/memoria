@@ -516,7 +516,7 @@ func (r *pushRun) serverStatus(c *pushCollection, name string) (string, *time.Ti
 	if answer == nil || answer.JSON200 == nil {
 		return "", nil, true
 	}
-	return answer.JSON200.State, answer.JSON200.Updated, true
+	return answer.JSON200.State, api.Pointer(answer.JSON200.Updated), true
 }
 
 // askServer makes a read, riding out a limit, a busy server or a lost answer. False means the run stopped. Otherwise the status
@@ -775,7 +775,8 @@ func (r *pushRun) isTakenOver(c *pushCollection, name string, updated time.Time)
 	if err != nil || answer.JSON200 == nil || answer.JSON200.State != migrate.StateTakenOver {
 		return false, false
 	}
-	return true, answer.JSON200.Updated != nil && !answer.JSON200.Updated.Equal(updated)
+	held, ok := api.Value(answer.JSON200.Updated)
+	return true, ok && !held.Equal(updated)
 }
 
 // acceptAnswer takes a 202 only if it is about this very document. Anything else would record it as stored.

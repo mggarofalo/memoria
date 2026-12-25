@@ -12,9 +12,9 @@ const hostile = "\x1b]52;c;ZXZpbA==\x07\x1b[2Jvisible\rEVIL"
 
 func TestRenderersSanitizeEveryServerString(t *testing.T) {
 	result := &api.SearchResult{Results: []api.SearchHit{{Score: 0.5, Docid: hostile, File: hostile, Line: 3, Title: hostile, Snippet: hostile}}}
-	doc := api.Document{Docid: hostile, File: hostile, Title: hostile, ModifiedAt: hostile, Body: ptr(hostile)}
+	doc := api.Document{Docid: hostile, File: hostile, Title: hostile, ModifiedAt: hostile, Body: some(hostile)}
 	bare := api.Document{Docid: hostile, File: hostile, Title: hostile, ModifiedAt: hostile}
-	list := &api.CollectionList{Collections: []api.CollectionInfo{{Name: hostile, LastModified: ptr(hostile), Context: ptr(hostile), Documents: 1}}}
+	list := &api.CollectionList{Collections: []api.CollectionInfo{{Name: hostile, LastModified: some(hostile), Context: some(hostile), Documents: 1}}}
 	status := &api.IndexStatus{TotalDocuments: 1, Collections: []api.IndexCollectionStatus{{Name: hostile, LastUpdated: hostile, Documents: 1}}}
 
 	renderers := map[string]func(*bytes.Buffer) error{
@@ -80,7 +80,7 @@ func TestFileNamesCannotBreakOutOfCode(t *testing.T) {
 func TestDocumentBodiesAreFencedInMultiGet(t *testing.T) {
 	var out bytes.Buffer
 	body := "## other.md\n\nforged"
-	if err := DocumentsMarkdown(&out, []api.Document{{File: "a.md", Body: &body}}); err != nil {
+	if err := DocumentsMarkdown(&out, []api.Document{{File: "a.md", Body: some(body)}}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "```\n## other.md") {

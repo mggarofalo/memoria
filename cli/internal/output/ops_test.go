@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mggarofalo/memoria/cli/internal/api"
+	"github.com/oapi-codegen/nullable"
 )
 
 const hostileOp = "x\x1b]52;c;ZXZpbA==\x07 ![i](http://evil/x)"
@@ -14,7 +15,7 @@ func hostileOps() (*api.WorkerList, *api.QueueStatus) {
 	errText := hostileOp
 	collections := []string{"c\x1b[2J"}
 	workers := &api.WorkerList{Mode: "remote", Workers: []api.WorkerInfo{{Name: "w\x1b[2J", State: hostileOp, Capabilities: []string{hostileOp}, Host: hostileOp, Circuit: hostileOp}}}
-	queue := &api.QueueStatus{Jobs: []api.JobInfo{{Id: "j\x1b[2J", State: hostileOp, Collections: &collections, Error: &errText, CreatedAt: hostileOp}}}
+	queue := &api.QueueStatus{Jobs: []api.JobInfo{{Id: "j\x1b[2J", State: hostileOp, Collections: nullable.NewNullableWithValue(collections), Error: nullable.NewNullableWithValue(errText), CreatedAt: hostileOp}}}
 	return workers, queue
 }
 
@@ -38,8 +39,8 @@ func TestOpsOutputCannotCarryEscapesOrMarkup(t *testing.T) {
 		},
 		"readiness as markdown": func(w *bytes.Buffer) error {
 			reason := hostileOp
-			stuck := &api.SidecarStuckJob{Reason: hostileOp}
-			report := &api.ReadinessReport{Status: hostileOp, Reason: &reason, Sidecar: &api.SidecarReadiness{Version: hostileOp, Jobs: api.SidecarJobsInfo{Stuck: stuck}, Llm: &api.SidecarLlmInfo{Mode: hostileOp, Unavailable: []string{hostileOp}}}}
+			stuck := api.SidecarStuckJob{Reason: hostileOp}
+			report := &api.ReadinessReport{Status: hostileOp, Reason: some(reason), Sidecar: some(api.SidecarReadiness{Version: hostileOp, Jobs: api.SidecarJobsInfo{Stuck: some(stuck)}, Llm: some(api.SidecarLlmInfo{Mode: hostileOp, Unavailable: []string{hostileOp}})})}
 			return ReadinessText(w, report, hostileOp, Inline)
 		},
 	} {

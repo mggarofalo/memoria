@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/mggarofalo/memoria/cli/internal/api"
+	"github.com/oapi-codegen/nullable"
 )
 
 func TestParseFormat(t *testing.T) {
@@ -24,7 +25,7 @@ func TestParseFormat(t *testing.T) {
 	}
 }
 
-func ptr[T any](v T) *T { return &v }
+func some[T any](v T) nullable.Nullable[T] { return nullable.NewNullableWithValue(v) }
 
 func TestTableCellsCannotBreakTheLayout(t *testing.T) {
 	result := &api.SearchResult{Results: []api.SearchHit{{
@@ -55,14 +56,14 @@ func TestWholeTableArrivesInOneWrite(t *testing.T) {
 
 func TestDocumentMarkdownEndsWithANewline(t *testing.T) {
 	var out bytes.Buffer
-	if err := DocumentMarkdown(&out, &api.Document{Body: ptr("no newline")}); err != nil {
+	if err := DocumentMarkdown(&out, &api.Document{Body: some("no newline")}); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "no newline\n" {
 		t.Fatalf("out = %q", out.String())
 	}
 	out.Reset()
-	if err := DocumentMarkdown(&out, &api.Document{Body: ptr("has one\n")}); err != nil {
+	if err := DocumentMarkdown(&out, &api.Document{Body: some("has one\n")}); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "has one\n" {
@@ -72,7 +73,7 @@ func TestDocumentMarkdownEndsWithANewline(t *testing.T) {
 
 func TestDocumentsMarkdownHandlesAMissingBody(t *testing.T) {
 	var out bytes.Buffer
-	if err := DocumentsMarkdown(&out, []api.Document{{File: "a.md"}, {File: "b.md", Body: ptr("text")}}); err != nil {
+	if err := DocumentsMarkdown(&out, []api.Document{{File: "a.md"}, {File: "b.md", Body: some("text")}}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "## ` a.md `") || !strings.Contains(out.String(), "## ` b.md `\n\n```\ntext\n```") {

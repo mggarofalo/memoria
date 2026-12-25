@@ -2,20 +2,22 @@ package output
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mggarofalo/memoria/cli/internal/api"
+	"github.com/oapi-codegen/nullable"
 )
 
 func keyList() *api.ApiKeyList {
 	past := time.Now().Add(-time.Hour)
 	future := time.Now().Add(time.Hour)
 	return &api.ApiKeyList{Keys: []api.ApiKeyInfo{
-		{Id: "a1", Label: "one", Scopes: []string{"read"}, Collections: []string{"notes", "docs"}, ExpiresAt: &future, LastUsedAt: &past},
-		{Id: "a2", Label: "two", Scopes: []string{"read", "ingest"}, AllCollections: true, RevokedAt: &past},
-		{Id: "a3", Label: "three", Scopes: []string{"admin"}, ExpiresAt: &past},
+		{Id: "a1", Label: "one", Scopes: []string{"read"}, Collections: []string{"notes", "docs"}, ExpiresAt: nullable.NewNullableWithValue(future), LastUsedAt: nullable.NewNullableWithValue(past)},
+		{Id: "a2", Label: "two", Scopes: []string{"read", "ingest"}, AllCollections: true, RevokedAt: nullable.NewNullableWithValue(past)},
+		{Id: "a3", Label: "three", Scopes: []string{"admin"}, ExpiresAt: nullable.NewNullableWithValue(past)},
 	}}
 }
 
@@ -38,6 +40,24 @@ func TestKeysTableShowsStateAndReach(t *testing.T) {
 				t.Errorf("line %d = %q lacks %q", i, lines[i], text)
 			}
 		}
+	}
+}
+
+// The server sends a key's unset times as null, and a nullable null is a non-nil map: it must read as no time, not as revoked.
+func TestKeysTableReadsNullTimesAsUnset(t *testing.T) {
+	var list api.ApiKeyList
+	body := `{"keys":[{"id":"a1","label":"one","scopes":["read"],"collections":[],"allCollections":true,` +
+		`"createdAt":"2026-01-01T00:00:00Z","expiresAt":null,"revokedAt":null,"lastUsedAt":null}]}`
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := KeysTable(&out, &list); err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Split(strings.TrimSpace(out.String()), "\n")[1]
+	if fields := strings.Fields(line); len(fields) != 9 || fields[1] != "active" || fields[7] != "-" || fields[8] != "-" {
+		t.Fatalf("line = %q", line)
 	}
 }
 

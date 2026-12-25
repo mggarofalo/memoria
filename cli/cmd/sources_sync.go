@@ -240,12 +240,12 @@ func (r *syncRun) sendOne(source sources.Source, tree *sources.Tree, state *sour
 	}
 	version := state.Version(change.Path, content.ModTime)
 	result, err := r.post(api.DocumentIngestRequest{
-		Collection: &source.Collection,
-		Source:     &source.Name,
-		SourceId:   &change.Path,
-		Title:      &change.Path,
-		Body:       &content.Body,
-		Updated:    &version,
+		Collection: send(source.Collection),
+		Source:     send(source.Name),
+		SourceId:   send(change.Path),
+		Title:      send(change.Path),
+		Body:       send(content.Body),
+		Updated:    send(version),
 	})
 	if err != nil {
 		return err

@@ -8,6 +8,7 @@ import (
 
 	"github.com/mggarofalo/memoria/cli/internal/api"
 	"github.com/mggarofalo/memoria/cli/internal/termsafe"
+	"github.com/oapi-codegen/nullable"
 )
 
 // KeyCollections describes what a key can reach, naming the every-collection case
@@ -23,19 +24,24 @@ func KeyCollections(info *api.ApiKeyInfo) string {
 }
 
 func keyState(info *api.ApiKeyInfo, now time.Time) string {
-	switch {
-	case info.RevokedAt != nil:
+	if _, revoked := api.Value(info.RevokedAt); revoked {
 		return "revoked"
-	case info.ExpiresAt != nil && !info.ExpiresAt.After(now):
+	}
+	if expires, ok := api.Value(info.ExpiresAt); ok && !expires.After(now) {
 		return "expired"
 	}
 	return "active"
 }
 
-func optionalTime(t *time.Time) string {
-	if t == nil {
+func optionalTime(field nullable.Nullable[time.Time]) string {
+	t, ok := api.Value(field)
+	if !ok {
 		return "-"
 	}
+	return timestamp(t)
+}
+
+func timestamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
@@ -46,7 +52,7 @@ func KeysTable(w io.Writer, list *api.ApiKeyList) error {
 	for i := range list.Keys {
 		info := &list.Keys[i]
 		rows = append(rows, row(info.Id, keyState(info, now), info.Label, strings.Join(info.Scopes, ","), KeyCollections(info),
-			optionalTime(&info.CreatedAt), optionalTime(info.ExpiresAt), optionalTime(info.LastUsedAt)))
+			timestamp(info.CreatedAt), optionalTime(info.ExpiresAt), optionalTime(info.LastUsedAt)))
 	}
 	return table(w, "ID\tSTATE\tLABEL\tSCOPES\tCOLLECTIONS\tCREATED\tEXPIRES\tLAST USED", rows)
 }

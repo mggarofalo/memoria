@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+
+	"github.com/oapi-codegen/nullable"
 )
 
 // The generated client must round-trip the shapes the committed spec
@@ -58,7 +60,8 @@ func assertSearchResult(t *testing.T, result *SearchResult) {
 	if hit.Docid != "f6feba" || hit.Score != 0.91 || hit.Line != 42 {
 		t.Fatalf("unexpected hit %+v", hit)
 	}
-	assertProject(t, hit.Metadata, "Receipts")
+	metadata, _ := Value(hit.Metadata)
+	assertProject(t, &metadata, "Receipts")
 	if !result.Query.Rerank {
 		t.Fatal("rerank should decode as true")
 	}
@@ -66,7 +69,7 @@ func assertSearchResult(t *testing.T, result *SearchResult) {
 
 func assertProject(t *testing.T, metadata *DocumentMetadata, want string) {
 	t.Helper()
-	if metadata == nil || metadata.Project == nil || *metadata.Project != want {
+	if project, ok := Value(metadata.Project); !ok || project != want {
 		t.Fatalf("metadata not decoded: %+v", metadata)
 	}
 }
@@ -119,7 +122,7 @@ func TestGetDocumentWithResponse_ProblemDetails(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode())
 	}
 	problem := resp.ApplicationproblemJSON404
-	if problem == nil || problem.Title == nil || *problem.Title != "Not found" {
+	if problem == nil || problem.Title.GetOrEmpty() != "Not found" {
 		t.Fatalf("problem details not decoded: %s", resp.Body)
 	}
 	var raw map[string]any
@@ -143,7 +146,7 @@ func TestGetDocumentsWithResponse_PostsBody(t *testing.T) {
 	})
 
 	ids := []string{"f6feba", "claude-sessions/b.md"}
-	resp, err := client.GetDocumentsWithResponse(context.Background(), GetDocumentsJSONRequestBody{Ids: &ids})
+	resp, err := client.GetDocumentsWithResponse(context.Background(), GetDocumentsJSONRequestBody{Ids: nullable.NewNullableWithValue(ids)})
 	if err != nil {
 		t.Fatal(err)
 	}

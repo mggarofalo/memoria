@@ -417,10 +417,10 @@ func (r *pushRun) fetchBody(c *pushCollection, name string) (string, bool) {
 		answer = got
 		return got.HTTPResponse, got.Body, nil
 	})
-	if !answered || status != http.StatusOK || answer.JSON200 == nil || answer.JSON200.Body == nil {
+	if !answered || status != http.StatusOK || answer.JSON200 == nil {
 		return "", false
 	}
-	return *answer.JSON200.Body, true
+	return api.Value(answer.JSON200.Body)
 }
 
 func (r *pushRun) checkOverlap(v *verifying, in verifyInputs) {

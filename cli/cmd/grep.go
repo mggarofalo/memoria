@@ -81,39 +81,26 @@ nothing matches.`,
 func buildGrepRequest(cmd *cobra.Command, o *grepOptions, pattern string) api.GrepRequest {
 	changed := cmd.Flags().Changed
 	request := api.GrepRequest{
-		Pattern:     &pattern,
-		Collections: optionalList(o.collections),
-		Paths:       optionalList(o.globs),
-	}
-	given := func(name string, value *bool) *bool {
-		if changed(name) {
-			return value
-		}
-		return nil
-	}
-	request.Fixed = given("fixed-strings", &o.fixed)
-	request.IgnoreCase = given("ignore-case", &o.ignoreCase)
-	request.Word = given("word-regexp", &o.word)
-	request.FilesOnly = given("files-with-matches", &o.filesOnly)
-	if changed("context") {
-		request.Context = &o.context
-	}
-	if changed("max") {
-		request.MaxMatches = &o.max
-	}
-	if changed("max-per-document") {
-		request.MaxPerDocument = &o.maxPerDocument
+		Pattern:        send(pattern),
+		Collections:    omitUnless(len(o.collections) > 0, o.collections),
+		Paths:          omitUnless(len(o.globs) > 0, o.globs),
+		Fixed:          omitUnless(changed("fixed-strings"), o.fixed),
+		IgnoreCase:     omitUnless(changed("ignore-case"), o.ignoreCase),
+		Word:           omitUnless(changed("word-regexp"), o.word),
+		FilesOnly:      omitUnless(changed("files-with-matches"), o.filesOnly),
+		Context:        omitUnless(changed("context"), o.context),
+		MaxMatches:     omitUnless(changed("max"), o.max),
+		MaxPerDocument: omitUnless(changed("max-per-document"), o.maxPerDocument),
 	}
 	filters := api.FrontmatterFilters{
-		Project: optionalList(o.projects),
-		Branch:  optionalList(o.branches),
-		Tags:    optionalList(o.tags),
-		Since:   optionalString(o.since),
-		Until:   optionalString(o.until),
+		Project: omitUnless(len(o.projects) > 0, o.projects),
+		Branch:  omitUnless(len(o.branches) > 0, o.branches),
+		Tags:    omitUnless(len(o.tags) > 0, o.tags),
+		Since:   omitUnless(o.since != "", o.since),
+		Until:   omitUnless(o.until != "", o.until),
 	}
-	if filters != (api.FrontmatterFilters{}) {
-		request.Filters = &filters
-	}
+	filtered := len(o.projects) > 0 || len(o.branches) > 0 || len(o.tags) > 0 || o.since != "" || o.until != ""
+	request.Filters = omitUnless(filtered, filters)
 	return request
 }
 
@@ -157,10 +144,7 @@ func (a *app) reportGrep(result *api.GrepResult) error {
 	if result.DocumentsSkipped > 0 {
 		a.info(fmt.Sprintf("%d documents were too large to search.", result.DocumentsSkipped))
 	}
-	reason := ""
-	if result.TruncatedReason != nil {
-		reason = *result.TruncatedReason
-	}
+	reason := result.TruncatedReason.GetOrEmpty()
 	if len(result.Matches) == 0 {
 		if reason == "timeout" {
 			return apperr.New(apperr.KindNotFound, "no matches before the server's time limit; narrow the search")
