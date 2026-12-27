@@ -1,0 +1,28 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>mggarofalo/renovate-config",
+    "github>mggarofalo/renovate-config:automerge"
+  ],
+  "packageRules": [
+    {
+      "description": "test/llm-surface.test.ts pins remote mode to the exact QMD version, so upgrading it is a deliberate job and not a routine bump.",
+      "matchPackageNames": ["@tobilu/qmd"],
+      "enabled": false
+    },
+    {
+      "description": "Memoria stays on the .NET LTS line. ASP.NET Core's major versions need the matching runtime, so they move with the SDK and base images, by hand.",
+      "matchDatasources": ["nuget"],
+      "matchPackageNames": ["Microsoft.AspNetCore.**"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "The .NET images stay on the LTS line with the ASP.NET Core packages above.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mcr.microsoft.com/dotnet/**"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
+}
